@@ -14,7 +14,8 @@
 | `threads` | `0` | ワーカースレッド数。`0` = 自動（libjxl の既定ワーカー数）。`1` で単一スレッド。上限 256。 |
 | `keep_exif` | `true` | 元画像の EXIF を JPEG XL の Exif ボックスとして埋め込む。EXIF の Orientation は codestream の orientation にも反映。 |
 | `keep_icc` | `true` | 元画像の ICC プロファイルを埋め込む（色変換はしない）。ロスレス時はバイト単位で保持。損失あり時は libjxl が色情報を内部表現で保持するため、デコーダが返す ICC は元ファイルとバイト同一にはならない。RGB 画像には RGB プロファイル、グレー画像には GRAY プロファイルのみ対応（非対応プロファイルは無視して sRGB 扱い）。 |
-| `jpeg_transcode` | `auto` | JPEG 入力時の扱い。`auto`: JPEG なら可逆トランスコード（ただし `keep_exif` / `keep_icc` が両方 true のときのみ。失敗時は WIC 画素エンコードへフォールバック）。`on`: 可逆トランスコードを必須とし、失敗時はエラー。`off`: 常に WIC でデコードして画素としてエンコード。 |
+| `keep_xmp` | `true` | 元画像の XMP を JPEG XL の `xml ` ボックスとして埋め込む（XMP パケットをそのまま、非圧縮、16 MiB まで）。取得元は TIFF タグ 700、PNG の非圧縮 iTXt（`XML:com.adobe.xmp`）、JPEG の標準 APP1 XMP。圧縮 iTXt・Extended XMP・16 MiB 超は警告してスキップ。BMP / GIF からは取得しない。 |
+| `jpeg_transcode` | `auto` | JPEG 入力時の扱い。`auto`: JPEG なら可逆トランスコード（ただし `keep_exif`・`keep_icc`・`keep_xmp` がすべて true のときのみ。false のフラグがある場合や失敗時は WIC 画素エンコードへフォールバック）。`on`: 可逆トランスコードを必須とし、失敗時やメタデータ除去フラグがある場合はエラー。`off`: 常に WIC でデコードして画素としてエンコード。 |
 | `outdir` | （空） | 出力先フォルダ。空 = 入力と同じフォルダ。環境変数（`%USERPROFILE%` など）展開可。相対パスは exe のフォルダ基準。存在しないフォルダは自動作成。 |
 | `suffix` | `_jxl` | 出力名に付ける接尾辞。PhotoLab の中間ファイル接尾辞（`temp_suffixes`）は常に除去してから付与。空にすると `元名.jxl`。パス区切り（`\` `/`）やファイル名に使えない文字（`: * ? " < > |`）は指定不可（ini では警告して無視、CLI ではエラー）。 |
 | `temp_suffixes` | `_DxO, _openWith` | PhotoLab の中間ファイルと判定する接尾辞（カンマ・セミコロン・空白区切り、大文字小文字区別なし、長いものから照合）。ここに書いた一覧が既定値を置き換える。例: `temp_suffixes=_DxO, _openWith, _NewSuffix`。 |
@@ -41,12 +42,12 @@
 
 ## 圧縮サイズの目安
 
-合成テスト画像（1800×1200、sRGB、ICC 588 バイト、EXIF 付き）で計測した参考値です。実際の写真では内容により大きく異なります。
+合成テスト画像（1800×1200、sRGB、ICC 588 バイト、EXIF・XMP 付き）で計測した参考値です。実際の写真では内容により大きく異なります。
 
 | 条件 | サイズ |
 |---|---:|
 | 入力 16bit TIFF（無圧縮） | 12.36 MB |
-| `pljxl` 既定（`distance=1.0`, `effort=7`, lossy） | 約 131 KB |
+| `pljxl` 既定（`distance=1.0`, `effort=7`, lossy） | 約 132 KB |
 | `distance=0.5` | 約 354 KB |
 | `distance=3.0` | 約 21 KB |
 | `--lossless`（16bit modular） | 約 3.03 MB |
@@ -57,17 +58,21 @@
 
 ## 制限事項・補足
 
-- 保持するメタデータは **ICC プロファイルと EXIF** です。XMP / IPTC / JUMBF はコピーしません（PhotoLab の TIFF に含まれていても出力 JXL には入りません）。
+- 保持するメタデータは **ICC プロファイル・EXIF・XMP** です。IPTC / JUMBF / JPEG コメント / PNG テキストチャンクはコピーしません（JPEG 可逆トランスコード時は libjxl が保持するものを除く）。
+- XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は非圧縮 iTXt の `XML:com.adobe.xmp`、JPEG は標準 APP1 XMP のみです。PNG の圧縮 iTXt や JPEG の Extended XMP は警告を出してスキップします。BMP / GIF 入力には EXIF / XMP はありません（ICC は WIC が返す場合のみ保持）。
 - 色変換は行いません。出力の色は PhotoLab のエクスポート設定（埋め込まれる ICC）に依存します。
   - ロスレス（modular）: ICC をバイト単位で保持します。
   - 損失あり（VarDCT/XYB）: libjxl の仕様により、色プロファイルは内部表現で保持され、デコーダが返す ICC プロファイルは元のバイト列と同一にはなりません（色空間の意味は保持されます）。
 - グレースケール画像には GRAY 用 ICC プロファイルのみ埋め込めます。RGB 用 ICC が付いたグレー画像は ICC をスキップし、グレーの sRGB としてエンコードします（libjxl の制約）。
 - 損失ありモードでは XYB 色空間でエンコードされます（`uses_original_profile=false`）。そのため、JXL デコーダが返す ICC は sRGB または色情報から再構成したプロファイルになります。
-- 出力コンテナ: EXIF を埋め込む場合はコンテナ形式（メタデータボックス付き）、EXIF なし（`--no-exif` または元画像に EXIF なし）の場合は raw codestream です。
+- 出力コンテナ: EXIF または XMP を埋め込む場合はコンテナ形式（メタデータボックス付き）、どちらも無い場合（`--no-exif` と `--no-xmp`、または元画像に両方無い場合）は raw codestream です。
 - EXIF ボックスは libjxl 公式エンコーダと同じ形式（先頭に 4 バイトの TIFF ヘッダオフセット、続いて `Exif\0\0` を除いた TIFF 構造）で、非圧縮（`brob` 圧縮なし）で格納します。
+- XMP は `xml ` ボックスに XMP パケットをそのまま格納します（非圧縮、16 MiB まで）。XMP のみの画像でもコンテナ形式になります。
 - EXIF のサイズ上限は実質的にメモリと EXIF 読み込み上限（JPEG/PNG はファイル先頭 64 MiB、TIFF は WIC メタデータ再構築で 65 KB 目安）によります。
-- JPEG 可逆トランスコードは `JxlEncoderAddJPEGFrame` を使用します。CMYK JPEG や一部の特殊な JPEG はトランスコードできないことがあります。
+- JPEG 可逆トランスコードは `JxlEncoderAddJPEGFrame` を使用します。CMYK JPEG や一部の特殊な JPEG はトランスコードできないことがあります。トランスコード時は EXIF・XMP・ICC を保持する必要があるため、`--no-exif` / `--no-icc` / `--no-xmp` のいずれかがあると `auto` は画素エンコードへフォールバックし、`on` はエラーになります。
 - JPEG 可逆トランスコード時は、`distance` / `quality` / `lossless` / `progressive` は画素データに影響しません（`effort` はトランスコードの圧縮努力に影響します）。
+- メタデータの警告（`note:`）はコンソールと `%LOCALAPPDATA%\pljxl\pljxl.log` に記録されます。
+- 圧縮された PNG iTXt の XMP には対応していません（XMP 仕様は非圧縮 iTXt を前提としています）。
 - アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします（alpha は extra channel として保持しません）。
 - 動画・アニメーション・複数フレームには対応しません（先頭フレームのみ）。
 - 260 文字を超える長いパスは未対応です（Windows の `longPathAware` 未対応）。

@@ -13,13 +13,15 @@
 namespace pl {
 
 // Encodes `img` as JPEG XL using libjxl. Returns false and fills `err` on
-// failure.
+// failure. Non-fatal issues (for example an oversized XMP packet that was
+// skipped) are appended to `warnings` when non-null.
 bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
-               std::vector<uint8_t>* out, std::string* err);
+               std::vector<uint8_t>* out, std::string* err,
+               std::vector<std::string>* warnings = nullptr);
 
 // Losslessly transcodes a JPEG bitstream into JPEG XL (JxlEncoderAddJPEGFrame
-// with reconstruction metadata). `opt.keep_exif` and `opt.keep_icc` must be
-// true; all JPEG metadata is carried over by libjxl.
+// with reconstruction metadata). `opt.keep_exif`, `opt.keep_icc` and
+// `opt.keep_xmp` must be true; all JPEG metadata is carried over by libjxl.
 bool EncodeJxlFromJpeg(const std::vector<uint8_t>& jpeg,
                        const EncodeOptions& opt, std::vector<uint8_t>* out,
                        std::string* err);

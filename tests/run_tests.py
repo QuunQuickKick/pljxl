@@ -19,6 +19,10 @@ import numpy as np
 import tifffile
 import imagecodecs
 
+import make_testdata
+
+XMP = make_testdata.synthetic_xmp()
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "data")
 WORK = os.path.join(ROOT, "tests", "work")
@@ -61,14 +65,15 @@ def decode_jxl(path):
 
 
 def probe_meta(path):
-    """Runs jxlprobe and returns basic info plus dumped original ICC/EXIF."""
+    """Runs jxlprobe and returns basic info plus dumped ICC/EXIF/XMP."""
     icc_path = path + ".icc"
     exif_path = path + ".exif"
-    for p in (icc_path, exif_path):
+    xmp_path = path + ".xmp"
+    for p in (icc_path, exif_path, xmp_path):
         if os.path.exists(p):
             os.remove(p)
     p = subprocess.run(
-        [PROBE, path, "--icc", icc_path, "--exif", exif_path],
+        [PROBE, path, "--icc", icc_path, "--exif", exif_path, "--xmp", xmp_path],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -79,6 +84,7 @@ def probe_meta(path):
             meta[k] = v
     meta["icc"] = read_bytes(icc_path) if os.path.exists(icc_path) else b""
     meta["exif"] = read_bytes(exif_path) if os.path.exists(exif_path) else b""
+    meta["xmp"] = read_bytes(xmp_path) if os.path.exists(xmp_path) else b""
     meta["rc"] = p.returncode
     return meta
 
@@ -132,6 +138,9 @@ def main():
         ("photo_noicc_16.tif", np.uint16, 3, True, "sRGB", False),
         ("gray_16.tif", np.uint16, 1, True, "Gra", False),
         ("photo_widegamut_16.tif", np.uint16, 3, True, "", True),
+        # Pixel-only input formats: no EXIF/XMP/ICC extraction.
+        ("photo_srgb_8.bmp", np.uint8, 3, False, "sRGB", False),
+        ("photo_srgb_8.gif", np.uint8, 3, False, "sRGB", False),
     ]
     for name, dtype, ch, want_exif, desc_sub, rich_exif in cases:
         src = os.path.join(DATA, name)
@@ -142,15 +151,17 @@ def main():
         if not os.path.exists(dst):
             check(False, f"{name}: output {dst} missing")
             continue
+        pixel_only = name.endswith((".bmp", ".gif"))
+        width, height = (300, 200) if pixel_only else (1800, 1200)
         # Default tuning should be reported in the header.
         if name == "photo_srgb_16.tif":
             for needle in ("distance 1.000", "effort 7", "progressive off",
-                           "threads auto", "exif on", "icc on",
+                           "threads auto", "exif on", "icc on", "xmp on",
                            "jpeg_transcode auto"):
                 check(needle in out, f"header lacks {needle!r}: {out.splitlines()[0]!r}")
 
         data = read_bytes(dst)
-        exp_shape = (1200, 1800) if ch == 1 else (1200, 1800, 3)
+        exp_shape = (height, width) if ch == 1 else (height, width, 3)
         arr = imagecodecs.jpegxl_decode(data)
         check(arr.shape == exp_shape and arr.dtype == dtype,
               f"{name}: decoded {arr.shape} {arr.dtype} != {exp_shape} {dtype}")
@@ -160,7 +171,7 @@ def main():
 
         meta = probe_meta(dst)
         check(meta["rc"] == 0, f"{name}: jxlprobe failed")
-        check(int(meta.get("xsize", 0)) == 1800 and int(meta.get("ysize", 0)) == 1200,
+        check(int(meta.get("xsize", 0)) == width and int(meta.get("ysize", 0)) == height,
               f"{name}: codestream size {meta.get('xsize')}x{meta.get('ysize')}")
         check(int(meta.get("bits_per_sample", 0)) == (16 if dtype == np.uint16 else 8),
               f"{name}: bits_per_sample {meta.get('bits_per_sample')}")
@@ -170,6 +181,13 @@ def main():
               f"{name}: alpha/extra channel should be dropped")
         icc = meta["icc"]
         exif = meta["exif"]
+        xmp = meta["xmp"]
+        want_xmp = name != "photo_rgba_8.png" and not pixel_only
+        check(xmp == (XMP if want_xmp else b""),
+              f"{name}: XMP mismatch ({len(xmp)} bytes, expected "
+              f"{len(XMP) if want_xmp else 0})")
+        check(("XMP yes" if want_xmp else "XMP no") in out,
+              f"{name}: progress XMP flag incorrect: {out!r}")
 
         if name == "photo_srgb.jpg":
             # JPEG input is losslessly transcoded by default.
@@ -247,6 +265,7 @@ def main():
     check(int(m_ll["uses_original_profile"]) == 1, "lossless uses_original_profile must be 1")
     check(m_ll["icc"] == tiff_icc(src16), "lossless must keep ICC byte-for-byte")
     check(len(m_ll["exif"]) > 0, "lossless must keep EXIF")
+    check(m_ll["xmp"] == XMP, "lossless must keep XMP")
     check("| lossless |" in out, f"lossless should be reported in log: {out!r}")
     check(os.path.getsize(p_ll) < os.path.getsize(src16),
           "lossless JXL should be smaller than the TIFF")
@@ -393,18 +412,31 @@ def main():
     opt = os.path.join(WORK, "opt")
     os.makedirs(opt)
     rc, out, err = run(["-o", opt, "--suffix", "", "-q", "85",
-                        "--no-exif", "--no-icc", src])
+                        "--no-exif", "--no-icc", "--no-xmp", src])
     check(rc == 0, f"options: exit {rc} {err}")
     p_opt = os.path.join(opt, "photo_srgb_8.jxl")
     check(os.path.exists(p_opt), "options: output missing")
     if os.path.exists(p_opt):
         m = probe_meta(p_opt)
         check(m["exif"] == b"", "--no-exif should drop EXIF")
+        check(m["xmp"] == b"", "--no-xmp should drop XMP")
         check(m["icc"] != tiff_icc(src) and profile_desc(m["icc"]) == "sRGB",
               "--no-icc should not embed the source ICC (sRGB default instead)")
         check(imagecodecs.jpegxl_decode(read_bytes(p_opt)).shape == (1200, 1800, 3),
               "options: decoded shape")
+        check("EXIF no" in out and "XMP no" in out and "ICC no" in out,
+              f"progress should report metadata skipped: {out!r}")
     check("quality 85" in out, f"quality 85 should be reported: {out!r}")
+
+    # --no-xmp alone keeps ICC and EXIF.
+    rc, out, err = run(["-o", opt, "--suffix", "_nx", "--no-xmp", src])
+    p_nx = os.path.join(opt, "photo_srgb_8_nx.jxl")
+    check(rc == 0 and os.path.exists(p_nx), f"--no-xmp alone: rc={rc} {err}")
+    if os.path.exists(p_nx):
+        m = probe_meta(p_nx)
+        check(m["xmp"] == b"" and len(m["exif"]) > 0 and len(m["icc"]) > 0,
+              "--no-xmp should drop only XMP")
+        check("XMP no" in out, f"--no-xmp should be reflected in log: {out!r}")
 
     # Distance controls size: lower distance -> larger file.
     rc1, _, err1 = run(["-o", opt, "--suffix", "_d05", "-d", "0.5", src])
@@ -529,10 +561,25 @@ def main():
         check(m["icc"] != jsrc_icc and profile_desc(m["icc"]) == "sRGB",
               "auto + --no-icc should not embed the source ICC")
 
-    # on + --no-exif / --no-icc: strict transcoding reports an error
-    for extra in ("--no-exif", "--no-icc"):
+    # auto + --no-xmp: pixel fallback; XMP dropped, EXIF/ICC kept
+    rc, out, err = run(["-o", jt, "--suffix", "_noxmp", "--jpeg-transcode", "auto",
+                        "--no-xmp", jsrc])
+    p_nxmp = os.path.join(jt, "photo_srgb_noxmp.jxl")
+    check(rc == 0 and os.path.exists(p_nxmp), f"auto + --no-xmp: rc={rc} {err}")
+    check("JPEG lossless transcode" not in out and "XMP no" in out,
+          f"auto + --no-xmp should use pixel re-encoding: {out!r}")
+    if os.path.exists(p_nxmp):
+        m = probe_meta(p_nxmp)
+        check(m["xmp"] == b"" and len(m["exif"]) > 0 and len(m["icc"]) > 0,
+              "auto + --no-xmp should drop only XMP")
+        check(imagecodecs.jpegxl_decode(read_bytes(p_nxmp)).shape == (1200, 1800, 3),
+              "auto + --no-xmp output should decode")
+
+    # on + --no-exif / --no-icc / --no-xmp: strict transcoding reports an error
+    for extra in ("--no-exif", "--no-icc", "--no-xmp"):
         rc, out, err = run(["-o", jt, "--jpeg-transcode", "on", extra, jsrc])
-        check(rc == 1 and "requires keep_exif=true and keep_icc=true" in err,
+        check(rc == 1 and
+              "requires keep_exif=true, keep_icc=true and keep_xmp=true" in err,
               f"on + {extra}: rc={rc} err={err!r}")
 
     # damaged JPEG with strict transcode fails with a clear message
@@ -579,7 +626,7 @@ def main():
         f.write(
             "quality=80\neffort=3\nprogressive=true\nthreads=1\nsuffix=_cfg\n"
             "outdir=cfgout\noverwrite=true\ndelete_temp=false\nkeep_exif=false\n"
-            "log=false\n"
+            "keep_xmp=false\nlog=false\n"
         )
     cfg_in = os.path.join(exetest, "IMG_0010_DxO.tif")
     shutil.copyfile(os.path.join(DATA, "IMG_0001_openWith.tif"), cfg_in)
@@ -590,10 +637,13 @@ def main():
     check(os.path.exists(cfg_out), "ini outdir/suffix not applied")
     check(os.path.exists(cfg_in), "ini delete_temp=false not applied")
     for needle in ("quality 80", "effort 3", "progressive on", "threads 1",
-                   "exif off", "icc on"):
+                   "exif off", "icc on", "xmp off"):
         check(needle in out, f"ini setting not reflected ({needle}): {out!r}")
     if os.path.exists(cfg_out):
-        check(probe_meta(cfg_out)["exif"] == b"", "ini keep_exif=false not applied")
+        m_cfg = probe_meta(cfg_out)
+        check(m_cfg["exif"] == b"", "ini keep_exif=false not applied")
+        check(m_cfg["xmp"] == b"", "ini keep_xmp=false not applied")
+        check(len(m_cfg["icc"]) > 0, "ini keep_icc default (on) should keep ICC")
     # CLI overrides ini
     rc, out, err = run(["--no-progressive", "-e", "5", "-d", "1.0", "--keep-temp", cfg_in],
                        exe=exe_cfg)
@@ -788,6 +838,96 @@ def main():
     check(mae16 < mae8 and not np.array_equal(a16s, a8s),
           f"16-bit path should beat 8-bit on a 16-bit gradient (mae16={mae16:.3f}, mae8={mae8:.3f})")
     print(f"ok  16-bit precision: MAE 16-bit={mae16:.3f} vs 8-bit={mae8:.3f}")
+
+    # --- XMP metadata handling across formats -------------------------------
+    xmpdir = os.path.join(WORK, "xmp")
+    os.makedirs(xmpdir)
+
+    # (a) PNG with XMP only (no EXIF, no ICC): xml box only -> container
+    xmp_only_png = os.path.join(xmpdir, "xmp_only.png")
+    Image.fromarray(np.zeros((48, 64, 3), np.uint8), "RGB").save(xmp_only_png)
+    make_testdata.inject_png_itxt(xmp_only_png, "XML:com.adobe.xmp", XMP)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_only", xmp_only_png])
+    p = os.path.join(xmpdir, "xmp_only_only.jxl")
+    check(rc == 0 and os.path.exists(p), f"XMP-only PNG: rc={rc} {err}")
+    if os.path.exists(p):
+        m = probe_meta(p)
+        check(m["xmp"] == XMP and m["exif"] == b"",
+              "XMP-only PNG should carry only the XMP box")
+        check(int(m["have_container"]) == 1,
+              "XMP-only output must be a container")
+        check("XMP yes" in out and "EXIF no" in out, f"XMP-only log: {out!r}")
+        arr = imagecodecs.jpegxl_decode(read_bytes(p))
+        check(arr.shape == (48, 64, 3) and arr.dtype == np.uint8,
+              "XMP-only output decode")
+
+    # (b) PNG with compressed iTXt XMP: warning, XMP skipped
+    comp_png = os.path.join(xmpdir, "xmp_compressed.png")
+    Image.fromarray(np.zeros((48, 64, 3), np.uint8), "RGB").save(comp_png)
+    make_testdata.inject_png_itxt(comp_png, "XML:com.adobe.xmp", XMP,
+                                  compressed=True)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_comp", comp_png])
+    p = os.path.join(xmpdir, "xmp_compressed_comp.jxl")
+    check(rc == 0 and os.path.exists(p), f"compressed PNG XMP: rc={rc} {err}")
+    check("compressed PNG iTXt XMP is not supported" in out,
+          f"compressed XMP warning missing: {out!r}")
+    if os.path.exists(p):
+        m = probe_meta(p)
+        check(m["xmp"] == b"", "compressed PNG XMP should be skipped")
+        check("XMP no" in out, f"compressed XMP log should be XMP no: {out!r}")
+        check(imagecodecs.jpegxl_decode(read_bytes(p)).shape == (48, 64, 3),
+              "compressed XMP output decode")
+
+    # (c) Large XMP (> 64 KB) in PNG: pljxl keeps the full packet in xml box
+    big_xmp = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/">' +
+               (b"<!-- padding -->" * 4200) + b"</x:xmpmeta>")
+    check(len(big_xmp) > 65504, "test XMP should exceed the JPEG APP1 limit")
+    big_png = os.path.join(xmpdir, "xmp_big.png")
+    Image.fromarray(np.zeros((48, 64, 3), np.uint8), "RGB").save(big_png)
+    make_testdata.inject_png_itxt(big_png, "XML:com.adobe.xmp", big_xmp)
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_big", big_png])
+    p = os.path.join(xmpdir, "xmp_big_big.jxl")
+    check(rc == 0 and os.path.exists(p), f"large XMP: rc={rc} {err}")
+    if os.path.exists(p):
+        m = probe_meta(p)
+        check(m["xmp"] == big_xmp,
+              f"pljxl should keep the full 70KB XMP ({len(m['xmp'])} bytes)")
+        check("XMP yes" in out, f"large XMP log should be XMP yes: {out!r}")
+
+    # (d) JPEG with an Extended XMP segment: warning, main XMP kept
+    ext_jpg = os.path.join(xmpdir, "xmp_extended.jpg")
+    shutil.copyfile(os.path.join(DATA, "photo_srgb.jpg"), ext_jpg)
+    ext_payload = (b"http://ns.adobe.com/xmp/extension/\x00" + b"0" * 32 +
+                   struct.pack(">II", len(XMP), 0) + XMP)
+    ext_seg = b"\xff\xe1" + struct.pack(">H", len(ext_payload) + 2) + ext_payload
+    jb = read_bytes(ext_jpg)
+    with open(ext_jpg, "wb") as f:
+        f.write(jb[:2] + ext_seg + jb[2:])
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_ext",
+                        "--jpeg-transcode", "off", ext_jpg])
+    p = os.path.join(xmpdir, "xmp_extended_ext.jxl")
+    check(rc == 0 and os.path.exists(p), f"Extended XMP JPEG: rc={rc} {err}")
+    check("Extended XMP is not supported; only the main XMP packet was kept" in out,
+          f"Extended XMP warning missing: {out!r}")
+    if os.path.exists(p):
+        m = probe_meta(p)
+        check(m["xmp"] == XMP,
+              "Extended XMP JPEG should keep the main XMP packet")
+        check(len(m["exif"]) > 0, "Extended XMP JPEG should keep EXIF")
+
+    # (e) Big-endian TIFF with tag 700 XMP
+    be_tif = os.path.join(xmpdir, "xmp_be.tif")
+    be_rgb = np.zeros((32, 48, 3), dtype=np.uint8)
+    be_rgb[..., 0] = 200
+    tifffile.imwrite(be_tif, be_rgb, photometric="rgb", byteorder=">",
+                     extratags=[(700, "B", len(XMP), XMP, True)])
+    rc, out, err = run(["-o", xmpdir, "--suffix", "_be", be_tif])
+    p = os.path.join(xmpdir, "xmp_be_be.jxl")
+    check(rc == 0 and os.path.exists(p), f"big-endian TIFF XMP: rc={rc} {err}")
+    if os.path.exists(p):
+        m = probe_meta(p)
+        check(m["xmp"] == XMP,
+              f"big-endian TIFF XMP mismatch ({len(m['xmp'])} bytes)")
 
     # --- Log file ----------------------------------------------------------
     logp = os.path.join(os.environ.get("LOCALAPPDATA", ""), "pljxl", "pljxl.log")

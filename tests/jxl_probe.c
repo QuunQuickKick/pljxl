@@ -3,9 +3,10 @@
 /*
  * Test helper: inspects a JPEG XL file with libjxl's decoder API.
  * Prints basic metadata to stdout and optionally dumps the original ICC
- * profile and the Exif box contents to files. Not part of the distribution.
+ * profile, the Exif box and the XMP ("xml ") box contents to files.
+ * Not part of the distribution.
  *
- * Usage: jxlprobe FILE [--icc OUT] [--exif OUT]
+ * Usage: jxlprobe FILE [--icc OUT] [--exif OUT] [--xmp OUT]
  */
 #include <jxl/codestream_header.h>
 #include <jxl/color_encoding.h>
@@ -15,6 +16,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+typedef struct {
+  uint8_t* data;
+  size_t size;
+  size_t cap;
+  int active;
+} Capture;
 
 static uint8_t* ReadFile(const char* path, size_t* size) {
   FILE* f = fopen(path, "rb");
@@ -55,10 +63,60 @@ static int WriteFile(const char* path, const uint8_t* data, size_t size) {
   return ok;
 }
 
+static const size_t kBoxChunk = 65536;
+
+static void CaptureRelease(JxlDecoder* dec, Capture* c) {
+  size_t remaining;
+  if (!c->active) return;
+  remaining = JxlDecoderReleaseBoxBuffer(dec);
+  c->size = c->cap >= remaining ? c->cap - remaining : 0;
+  c->active = 0;
+}
+
+static void CaptureBegin(JxlDecoder* dec, Capture* c) {
+  CaptureRelease(dec, c);
+  free(c->data);
+  c->data = (uint8_t*)malloc(kBoxChunk);
+  c->cap = c->data ? kBoxChunk : 0;
+  c->size = 0;
+  c->active = 0;
+  if (c->data &&
+      JxlDecoderSetBoxBuffer(dec, c->data, c->cap) == JXL_DEC_SUCCESS) {
+    c->active = 1;
+  }
+}
+
+static int CaptureMore(JxlDecoder* dec, Capture* c) {
+  size_t remaining;
+  size_t filled;
+  uint8_t* grown;
+  if (!c->active) return 0;
+  remaining = JxlDecoderReleaseBoxBuffer(dec);
+  filled = c->cap >= remaining ? c->cap - remaining : 0;
+  if (c->cap + kBoxChunk > ((size_t)64 << 20)) {
+    c->active = 0;
+    return 0;
+  }
+  grown = (uint8_t*)realloc(c->data, c->cap + kBoxChunk);
+  if (!grown) {
+    c->active = 0;
+    return 0;
+  }
+  c->data = grown;
+  c->cap += kBoxChunk;
+  if (JxlDecoderSetBoxBuffer(dec, c->data + filled, c->cap - filled) !=
+      JXL_DEC_SUCCESS) {
+    c->active = 0;
+    return 0;
+  }
+  return 1;
+}
+
 int main(int argc, char** argv) {
   const char* input;
   const char* icc_path = NULL;
   const char* exif_path = NULL;
+  const char* xmp_path = NULL;
   size_t size = 0;
   uint8_t* data;
   JxlDecoder* dec;
@@ -66,15 +124,13 @@ int main(int argc, char** argv) {
   int have_basic = 0;
   uint8_t* icc = NULL;
   size_t icc_size = 0;
-  uint8_t* exif = NULL;
-  size_t exif_size = 0;
-  size_t exif_cap = 0;
-  int exif_active = 0;  // Exif box currently owns the decoder box buffer
-  char cur_type[5] = {0};
+  Capture exif = {0};
+  Capture xmp = {0};
+  Capture* active = NULL;
   int i;
 
   if (argc < 2) {
-    fprintf(stderr, "usage: jxlprobe FILE [--icc OUT] [--exif OUT]\n");
+    fprintf(stderr, "usage: jxlprobe FILE [--icc OUT] [--exif OUT] [--xmp OUT]\n");
     return 2;
   }
   input = argv[1];
@@ -83,6 +139,8 @@ int main(int argc, char** argv) {
       icc_path = argv[++i];
     } else if (strcmp(argv[i], "--exif") == 0 && i + 1 < argc) {
       exif_path = argv[++i];
+    } else if (strcmp(argv[i], "--xmp") == 0 && i + 1 < argc) {
+      xmp_path = argv[++i];
     } else {
       fprintf(stderr, "unknown argument: %s\n", argv[i]);
       return 2;
@@ -136,63 +194,40 @@ int main(int argc, char** argv) {
       }
     } else if (st == JXL_DEC_BOX) {
       JxlBoxType type;
-      if (exif_active) {
-        size_t remaining = JxlDecoderReleaseBoxBuffer(dec);
-        exif_size = exif_cap >= remaining ? exif_cap - remaining : 0;
-        exif_active = 0;
-      }
-      cur_type[0] = 0;
+      active = NULL;
       if (JxlDecoderGetBoxType(dec, type, JXL_TRUE) == JXL_DEC_SUCCESS) {
-        memcpy(cur_type, type, 4);
-        cur_type[4] = 0;
-        if (strcmp(cur_type, "Exif") == 0) {
-          const size_t kChunk = 65536;
-          free(exif);
-          exif = (uint8_t*)malloc(kChunk);
-          exif_size = 0;
-          exif_cap = exif ? kChunk : 0;
-          if (exif &&
-              JxlDecoderSetBoxBuffer(dec, exif, exif_cap) == JXL_DEC_SUCCESS) {
-            exif_active = 1;
-          }
+        if (memcmp(type, "Exif", 4) == 0) {
+          active = &exif;
+        } else if (memcmp(type, "xml ", 4) == 0) {
+          active = &xmp;
         }
+        if (active) CaptureBegin(dec, active);
       }
     } else if (st == JXL_DEC_BOX_NEED_MORE_OUTPUT) {
-      if (exif_active) {
-        const size_t kChunk = 65536;
-        size_t remaining = JxlDecoderReleaseBoxBuffer(dec);
-        size_t filled = exif_cap - remaining;
-        uint8_t* grown = (uint8_t*)realloc(exif, exif_cap + kChunk);
-        if (grown && exif_cap + kChunk <= ((size_t)64 << 20)) {
-          exif = grown;
-          exif_cap += kChunk;
-          if (JxlDecoderSetBoxBuffer(dec, exif + filled,
-                                     exif_cap - filled) != JXL_DEC_SUCCESS) {
-            exif_active = 0;
-          }
-        } else {
-          exif_active = 0;
-        }
+      if (!active || !CaptureMore(dec, active)) {
+        fprintf(stderr, "box buffer error\n");
+        JxlDecoderDestroy(dec);
+        free(data);
+        free(icc);
+        free(exif.data);
+        free(xmp.data);
+        return 1;
       }
     } else if (st == JXL_DEC_BOX_COMPLETE) {
-      if (exif_active) {
-        size_t remaining = JxlDecoderReleaseBoxBuffer(dec);
-        exif_size = exif_cap >= remaining ? exif_cap - remaining : 0;
-        exif_active = 0;
+      if (active) {
+        CaptureRelease(dec, active);
+        active = NULL;
       }
     } else if (st == JXL_DEC_SUCCESS) {
-      if (exif_active) {
-        size_t remaining = JxlDecoderReleaseBoxBuffer(dec);
-        exif_size = exif_cap >= remaining ? exif_cap - remaining : 0;
-        exif_active = 0;
-      }
+      if (active) CaptureRelease(dec, active);
       break;
     } else if (st == JXL_DEC_ERROR || st == JXL_DEC_NEED_MORE_INPUT) {
       fprintf(stderr, "decode error (%d)\n", (int)st);
       JxlDecoderDestroy(dec);
       free(data);
       free(icc);
-      free(exif);
+      free(exif.data);
+      free(xmp.data);
       return 1;
     }
   }
@@ -202,7 +237,8 @@ int main(int argc, char** argv) {
   if (!have_basic) {
     fprintf(stderr, "no basic info\n");
     free(icc);
-    free(exif);
+    free(exif.data);
+    free(xmp.data);
     return 1;
   }
   printf("xsize=%u\n", info.xsize);
@@ -214,21 +250,20 @@ int main(int argc, char** argv) {
   printf("orientation=%d\n", (int)info.orientation);
   printf("have_container=%d\n", (int)info.have_container);
   printf("icc_size=%zu\n", icc_size);
-  printf("exif_size=%zu\n", exif_size);
+  printf("exif_size=%zu\n", exif.size);
+  printf("xmp_size=%zu\n", xmp.size);
 
-  if (icc_path && !WriteFile(icc_path, icc, icc_size)) {
-    fprintf(stderr, "cannot write %s\n", icc_path);
+  if ((icc_path && !WriteFile(icc_path, icc, icc_size)) ||
+      (exif_path && !WriteFile(exif_path, exif.data, exif.size)) ||
+      (xmp_path && !WriteFile(xmp_path, xmp.data, xmp.size))) {
+    fprintf(stderr, "cannot write output file\n");
     free(icc);
-    free(exif);
-    return 1;
-  }
-  if (exif_path && !WriteFile(exif_path, exif, exif_size)) {
-    fprintf(stderr, "cannot write %s\n", exif_path);
-    free(icc);
-    free(exif);
+    free(exif.data);
+    free(xmp.data);
     return 1;
   }
   free(icc);
-  free(exif);
+  free(exif.data);
+  free(xmp.data);
   return 0;
 }

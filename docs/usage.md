@@ -1,6 +1,6 @@
 # 使い方
 
-`pljxl.exe` は、DxO PhotoLab 9 の「アプリケーションへエクスポート」から渡された画像を libjxl（JPEG XL）で `.jxl` に変換するツールです。TIFF（8/16bit）・PNG（8/16bit）・JPEG・BMP・GIF を Windows 標準の WIC で読み、ICC プロファイルと EXIF を保持したままエンコードします。JPEG 入力は既定で可逆トランスコードします。
+`pljxl.exe` は、DxO PhotoLab 9 の「アプリケーションへエクスポート」から渡された画像を libjxl（JPEG XL）で `.jxl` に変換するツールです。TIFF（8/16bit）・PNG（8/16bit）・JPEG・BMP・GIF を Windows 標準の WIC で読み、ICC プロファイル・EXIF・XMP を保持したままエンコードします。JPEG 入力は既定で可逆トランスコードします。
 
 ## なぜ `pljxl.exe` が必要か
 
@@ -12,6 +12,7 @@
   - 損失ありモード（既定 `distance=1.0`）は libjxl の XYB（VarDCT）で視覚的にロスレスな圧縮を行います。
   - ICC プロファイルは色変換せずそのまま扱います（sRGB / Adobe RGB / Display P3 / ProPhoto など何でも可）。
   - EXIF（カメラ・レンズ・露出・撮影日時・著作権・GPS など）を保持します。
+  - XMP（TIFF タグ 700 / PNG の非圧縮 iTXt / JPEG の標準 APP1 XMP）を `xml ` ボックスとして保持します。
   - PhotoLab が渡す `"パス"` 形式の引数（スペースや日本語を含むパス、複数ファイル）に対応します。
 
 ## DxO PhotoLab 9 での設定手順
@@ -38,7 +39,7 @@
 
 - 形式に **JPEG** を選んだ場合、既定（`jpeg_transcode=auto`）では **可逆トランスコード** されます。元の JPEG の画質を一切劣化させず、JPEG ビットストリームを完全に再構成できる形で `.jxl` に格納します（ファイルサイズは通常 2〜3 割程度小さくなります）。`distance` / `quality` / `lossless` / `effort` は JPEG トランスコード時は画質に影響しません。
   - JPEG を画素として再エンコードして lossy JXL にしたい場合は `jpeg_transcode=off`（または `--jpeg-transcode off`）にしてください。この場合は WIC で JPEG をデコードしてからエンコードします。
-  - `--no-exif` や `--no-icc` を付けた場合、可逆トランスコードではメタデータを落とせないため、`auto` は自動的に画素エンコードへ切り替わります（`on` はエラー）。
+  - `--no-exif`・`--no-icc`・`--no-xmp` を付けた場合、可逆トランスコードではメタデータを落とせないため、`auto` は自動的に画素エンコードへ切り替わります（`on` はエラー）。元の JPEG に該当メタデータが無くても同じ動作になります。
   - CMYK JPEG など可逆トランスコードできない JPEG は、`auto` では警告を出して WIC 画素エンコードへフォールバックします（`on` はエラー）。
 - 形式に **DNG** や「元ファイル（未処理）」を選ぶと、pljxl は読めずエラーメッセージを表示します（WIC が RAW/DNG を解釈できないため）。TIFF / PNG / JPEG を選んでください。
 - 中間ファイルは元画像の隣に作られるため、書き込み権限のあるフォルダで使用してください。
@@ -50,6 +51,20 @@
 - アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします。
 - エラー時、PhotoLab から起動された場合（コンソールなし）はメッセージボックスを表示し、`%LOCALAPPDATA%\pljxl\pljxl.log` に記録します。
 - このツールは PhotoLab 本体・設定・カタログには一切書き込みません。PhotoLab への登録は上記ダイアログの「参照」で exe を選ぶだけです。
+
+### フォーマットごとのメタデータ対応
+
+| 入力形式 | ICC | EXIF | XMP |
+|---|---|---|---|
+| **TIFF**（8/16bit、先頭フレーム） | WIC のカラープロファイル（空なら WIC 経由でタグ 34675） | WIC メタデータから APP1 を再構築（対応タグは限定、65KB 超で一部タグを省略） | タグ 700（WIC、取れなければクラシック TIFF の IFD0 を直接解析。リトル／ビッグ両対応） |
+| **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | 非圧縮 iTXt の `XML:com.adobe.xmp` のみ。圧縮 iTXt は警告してスキップ |
+| **JPEG** | WIC（APP2） | APP1 `Exif\0\0`（最初の 1 つ） | APP1 標準 XMP（最初の 1 つ）。Extended XMP は警告を出して無視 |
+| **BMP** | WIC が返す場合のみ（V5 埋め込みプロファイル） | なし | なし |
+| **GIF** | WIC が返す場合のみ（通常なし） | なし | なし（XMP DataXMP 拡張は非対応） |
+
+- 出力は、EXIF を `Exif` ボックス（4 バイトの TIFF オフセット＋TIFF）、XMP を `xml ` ボックス（XMP パケットそのまま、非圧縮、16 MiB まで）に格納します。どちらかがあればコンテナ形式、どちらも無ければ raw codestream です。
+- IPTC / JUMBF / JPEG コメント / PNG テキストチャンクは保持しません（JPEG 可逆トランスコード時は libjxl が保持するものを除く）。
+- 壊れた・巨大なメタデータは警告（`note:`）を出してスキップし、画像本体のエンコードは続行します。
 
 ### JPEG XL の表示について
 
@@ -98,8 +113,8 @@
 | `-e, --effort N` | エンコーダの努力レベル 1〜10（既定 7）。高いほど低速だが一般に小さいファイルになる |
 | `-p, --progressive` / `--no-progressive` | プログレッシブ／レスポンシブデコードを有効化（既定オフ）。`cjxl -p` 相当（VarDCT ではプログレッシブ AC/DC、ロスレス modular では responsive/Squeeze を有効化） |
 | `-j, --threads N` | ワーカースレッド数。0 = 自動（既定）、1 = 単一スレッド |
-| `--no-exif` / `--no-icc` | EXIF / ICC を埋め込まない |
-| `--jpeg-transcode MODE` | JPEG 入力の扱い: `auto`（既定） / `on` / `off`。`auto`/`on` は可逆トランスコード、`off` は WIC 画素デコード＋画質設定でエンコード |
+| `--no-exif` / `--no-icc` / `--no-xmp` | EXIF / ICC / XMP を埋め込まない |
+| `--jpeg-transcode MODE` | JPEG 入力の扱い: `auto`（既定） / `on` / `off`。`auto`/`on` は可逆トランスコード（EXIF・ICC・XMP をすべて保持する場合のみ）、`off` は WIC 画素デコード＋画質設定でエンコード |
 | `-o, --out DIR` | 出力先ディレクトリ（既定: 入力と同じフォルダ） |
 | `--suffix STR` | 出力名に付ける接尾辞（既定 `_jxl`）。パス区切りや不正なファイル名文字は指定不可 |
 | `--temp-suffix STR` | 中間ファイル接尾辞を追加（複数回指定可） |
@@ -140,7 +155,8 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 | JPEG 入力 | WIC デコード後に再エンコード | 既定で可逆トランスコード（`--jpeg-transcode` で変更） |
 | スレッド | 常に単一 | `--threads` で指定可（既定は自動） |
 | ICC の扱い | バイト単位で埋め込み | ロスレス時はバイト単位、損失あり時は libjxl が色情報を正規化して保持 |
-| その他 | 同じ命名・中間ファイル処理・EXIF・ログ・エラー処理 | ← 共通 |
+| XMP の出力先 | JPEG APP1（65,504 バイトまで） | JXL `xml ` ボックス（16 MiB まで） |
+| その他 | 同じ命名・中間ファイル処理・EXIF・XMP 読み取り・ログ・エラー処理 | ← 共通 |
 
 ## トラブルシューティング
 
@@ -154,4 +170,5 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **中間の `_DxO.tif` を残したい**: `delete_temp=false` にしてください。
 - **ICC プロファイルが出力に入らない**: PhotoLab のエクスポート設定でカラープロファイルを埋め込むようにしてください（ログの `ICC no` は ICC が入っていないことを示します）。グレースケール画像に RGB 用 ICC が付いている場合は libjxl の制約により埋め込めず、グレーの sRGB として扱います。
 - **ロスレスで progressive を有効にするとファイルが大きい**: `--lossless -p` は Squeeze 変換によるプログレッシブ保存のため、非プログレッシブのロスレスよりファイルサイズが大きくなります。サイズ優先なら `-p` を付けないでください。
+- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。PNG の圧縮 iTXt、Extended XMP、16 MiB 超の XMP は警告してスキップします。BMP / GIF 入力には XMP がありません。また `--no-xmp` や `keep_xmp=false` が指定されていないか確認してください。
 - **Windows の「フォト」で表示できない**: JPEG XL 非対応のビューアです。JPEG XL 対応のビューアや拡張機能を使用してください。

@@ -130,7 +130,8 @@ std::string LibjxlVersionString() {
 }
 
 bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
-               std::vector<uint8_t>* out, std::string* err) {
+               std::vector<uint8_t>* out, std::string* err,
+               std::vector<std::string>* warnings) {
   out->clear();
   if (img.width == 0 || img.height == 0 || img.pixels.empty()) {
     *err = "empty image";
@@ -220,8 +221,17 @@ bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
   if (opt.keep_icc && IsIccCompatible(img.icc, img.channels)) {
     have_icc = true;
   }
+  bool have_xmp = false;
+  if (opt.keep_xmp && !img.xmp.empty()) {
+    if (img.xmp.size() <= kMaxXmpBytes) {
+      have_xmp = true;
+    } else if (warnings) {
+      warnings->push_back("XMP data is too large; XMP was skipped");
+    }
+  }
 
-  if (JxlEncoderUseContainer(enc.get(), have_exif ? JXL_TRUE : JXL_FALSE) !=
+  const bool use_boxes = have_exif || have_xmp;
+  if (JxlEncoderUseContainer(enc.get(), use_boxes ? JXL_TRUE : JXL_FALSE) !=
       JXL_ENC_SUCCESS) {
     *err = EncoderError(enc.get(), "JxlEncoderUseContainer failed");
     return false;
@@ -268,14 +278,21 @@ bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
     }
   }
 
-  if (have_exif) {
+  if (use_boxes) {
     if (JxlEncoderUseBoxes(enc.get()) != JXL_ENC_SUCCESS) {
       *err = EncoderError(enc.get(), "JxlEncoderUseBoxes failed");
       return false;
     }
-    if (JxlEncoderAddBox(enc.get(), "Exif", exif_box.data(), exif_box.size(),
+    if (have_exif &&
+        JxlEncoderAddBox(enc.get(), "Exif", exif_box.data(), exif_box.size(),
                          JXL_FALSE) != JXL_ENC_SUCCESS) {
       *err = EncoderError(enc.get(), "JxlEncoderAddBox(Exif) failed");
+      return false;
+    }
+    if (have_xmp &&
+        JxlEncoderAddBox(enc.get(), "xml ", img.xmp.data(), img.xmp.size(),
+                         JXL_FALSE) != JXL_ENC_SUCCESS) {
+      *err = EncoderError(enc.get(), "JxlEncoderAddBox(xml) failed");
       return false;
     }
     JxlEncoderCloseBoxes(enc.get());
@@ -303,7 +320,7 @@ bool EncodeJxlFromJpeg(const std::vector<uint8_t>& jpeg,
     *err = "not a JPEG bitstream";
     return false;
   }
-  if (!opt.keep_exif || !opt.keep_icc) {
+  if (!opt.keep_exif || !opt.keep_icc || !opt.keep_xmp) {
     *err = "JPEG lossless transcoding keeps all metadata";
     return false;
   }

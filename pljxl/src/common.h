@@ -18,6 +18,10 @@ namespace pl {
 // codestream level 10, but 4 MiB is the level-5 limit.
 constexpr size_t kMaxIccBytes = 255u * (65533u - 12u - 2u);
 
+// Maximum XMP packet size that is read from source files or written into a
+// JPEG XL "xml " box. Larger packets are skipped with a warning.
+constexpr size_t kMaxXmpBytes = 16u << 20;  // 16 MiB
+
 struct DecodedImage {
   uint32_t width = 0;
   uint32_t height = 0;
@@ -26,6 +30,7 @@ struct DecodedImage {
   std::vector<uint8_t> pixels;  // tightly packed rows, native endian
   std::vector<uint8_t> icc;     // raw ICC profile bytes (may be empty)
   std::vector<uint8_t> exif;    // APP1 payload including "Exif\0\0" (may be empty)
+  std::vector<uint8_t> xmp;     // raw XMP packet bytes (may be empty)
   std::wstring format;          // human readable, e.g. "TIFF 16-bit RGB"
 };
 
@@ -41,6 +46,7 @@ struct EncodeOptions {
   int threads = 0;           // 0 = auto, otherwise worker thread count
   bool keep_exif = true;
   bool keep_icc = true;
+  bool keep_xmp = true;
   std::string jpeg_transcode = "auto";  // auto | on | off
 };
 

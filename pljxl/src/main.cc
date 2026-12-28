@@ -6,8 +6,9 @@
 // PhotoLab's "Export to application" renders the selected images (typically
 // 16-bit TIFF or PNG) and launches this executable with the temporary file
 // paths. pljxl decodes them through Windows Imaging Component (TIFF, PNG,
-// JPEG, ...), keeps the embedded ICC profile and EXIF metadata, and encodes
-// the result with libjxl. JPEG inputs are losslessly transcoded when possible.
+// JPEG, ...), keeps the embedded ICC profile and EXIF/XMP metadata, and
+// encodes the result with libjxl. JPEG inputs are losslessly transcoded when
+// possible.
 
 #include <windows.h>
 #include <objbase.h>
@@ -31,6 +32,7 @@
 
 #include "common.h"
 #include "encode.h"
+#include "exif.h"
 #include "win_decode.h"
 
 using Microsoft::WRL::ComPtr;
@@ -324,6 +326,7 @@ void PrintHelp(Output* out) {
       L"  -j, --threads N        Worker threads, 0 = auto (default 0)\r\n"
       L"      --no-exif          Do not copy EXIF metadata\r\n"
       L"      --no-icc           Do not embed the ICC profile\r\n"
+      L"      --no-xmp           Do not copy XMP metadata\r\n"
       L"      --jpeg-transcode M JPEG input handling: auto (default), on, or off\r\n"
       L"                         auto/on: lossless JPEG transcoding; off: decode\r\n"
       L"                         pixels with WIC and encode with quality settings\r\n"
@@ -536,6 +539,9 @@ bool LoadIni(const std::wstring& path, Config* cfg,
     } else if (key == L"keep_icc") {
       if (pl::ParseBool(value, &b)) cfg->enc.keep_icc = b;
       else warnings->push_back(L"invalid boolean value for keep_icc: " + value);
+    } else if (key == L"keep_xmp") {
+      if (pl::ParseBool(value, &b)) cfg->enc.keep_xmp = b;
+      else warnings->push_back(L"invalid boolean value for keep_xmp: " + value);
     } else if (key == L"jpeg_transcode") {
       if (!ParseJpegTranscode(value, &cfg->enc.jpeg_transcode)) {
         warnings->push_back(
@@ -834,16 +840,17 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
   bool jpeg_transcoded = false;
   uint32_t width = 0, height = 0;
   std::wstring format;
-  bool icc_out = false, exif_out = false;
+  bool icc_out = false, exif_out = false, xmp_out = false;
 
   // JPEG input: lossless transcoding unless jpeg_transcode=off (or metadata
   // stripping was requested, which cannot be combined with reconstruction).
   if (cfg.enc.jpeg_transcode != "off" && IsJpegFile(input)) {
-    const bool keep_meta = cfg.enc.keep_exif && cfg.enc.keep_icc;
+    const bool keep_meta =
+        cfg.enc.keep_exif && cfg.enc.keep_icc && cfg.enc.keep_xmp;
     if (!keep_meta) {
       if (cfg.enc.jpeg_transcode == "on") {
-        *error = L"JPEG lossless transcoding requires keep_exif=true and "
-                 L"keep_icc=true";
+        *error = L"JPEG lossless transcoding requires keep_exif=true, "
+                 L"keep_icc=true and keep_xmp=true";
         return false;
       }
       // auto: fall back to pixel re-encoding below
@@ -859,8 +866,11 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
             height = h;
           }
           format = L"JPEG";
-          icc_out = true;
-          exif_out = true;
+          const pl::JpegMarkerPresence presence =
+              pl::ScanJpegMarkers(jpeg_bytes);
+          icc_out = presence.icc;
+          exif_out = presence.exif;
+          xmp_out = presence.xmp;
         } else if (cfg.enc.jpeg_transcode == "on") {
           *error = L"JPEG lossless transcoding failed: " + pl::Utf8ToWide(eerr);
           return false;
@@ -880,19 +890,27 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
   if (!jpeg_transcoded) {
     pl::DecodedImage img;
     std::wstring derr;
-    if (!pl::DecodeImageWithWic(factory, input, &img, &derr)) {
+    std::vector<std::string> meta_warnings;
+    if (!pl::DecodeImageWithWic(factory, input, &img, &derr,
+                                &meta_warnings)) {
       *error = L"cannot decode image: " + derr;
       return false;
     }
-    if (!pl::EncodeJxl(img, cfg.enc, &encoded, &eerr)) {
+    if (!pl::EncodeJxl(img, cfg.enc, &encoded, &eerr, &meta_warnings)) {
       *error = L"libjxl encoding failed: " + pl::Utf8ToWide(eerr);
       return false;
+    }
+    for (const auto& w : meta_warnings) {
+      out->Info(L"note: " + in_path.filename().wstring() + L": " +
+                pl::Utf8ToWide(w));
     }
     width = img.width;
     height = img.height;
     format = img.format;
     icc_out = cfg.enc.keep_icc && pl::IsIccCompatible(img.icc, img.channels);
     exif_out = cfg.enc.keep_exif && ExifBoxEligible(img.exif);
+    xmp_out = cfg.enc.keep_xmp && !img.xmp.empty() &&
+              img.xmp.size() <= pl::kMaxXmpBytes;
   }
 
   std::wstring werr;
@@ -953,6 +971,8 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
     msg += icc_out ? L"yes" : L"no";
     msg += L" | EXIF ";
     msg += exif_out ? L"yes" : L"no";
+    msg += L" | XMP ";
+    msg += xmp_out ? L"yes" : L"no";
     swprintf(tail, 128, L" | %.2fs", secs);
     msg += tail;
     if (temp_deleted) msg += L" | temp removed";
@@ -979,6 +999,7 @@ struct CliOverrides {
   int threads = 0;
   bool no_exif = false;
   bool no_icc = false;
+  bool no_xmp = false;
   bool has_jpeg_transcode = false;
   std::wstring jpeg_transcode;
   bool has_outdir = false;
@@ -1084,6 +1105,8 @@ int Run(int argc, wchar_t** argv) {
       ov.no_exif = true;
     } else if (a == L"--no-icc") {
       ov.no_icc = true;
+    } else if (a == L"--no-xmp") {
+      ov.no_xmp = true;
     } else if (a == L"--jpeg-transcode") {
       if (need_value(&i, a, &value)) {
         std::string mode;
@@ -1183,6 +1206,7 @@ int Run(int argc, wchar_t** argv) {
   if (ov.has_threads) cfg.enc.threads = ov.threads;
   if (ov.no_exif) cfg.enc.keep_exif = false;
   if (ov.no_icc) cfg.enc.keep_icc = false;
+  if (ov.no_xmp) cfg.enc.keep_xmp = false;
   if (ov.has_jpeg_transcode) cfg.enc.jpeg_transcode = pl::WideToUtf8(ov.jpeg_transcode);
   if (ov.has_outdir) cfg.outdir = ov.outdir;
   if (ov.has_suffix) cfg.suffix = ov.suffix;
@@ -1271,6 +1295,8 @@ int Run(int argc, wchar_t** argv) {
     header += cfg.enc.keep_exif ? L"on" : L"off";
     header += L" | icc ";
     header += cfg.enc.keep_icc ? L"on" : L"off";
+    header += L" | xmp ";
+    header += cfg.enc.keep_xmp ? L"on" : L"off";
     header += L" | jpeg_transcode " + pl::Utf8ToWide(cfg.enc.jpeg_transcode);
     if (!cfg.outdir.empty()) header += L" | outdir " + cfg.outdir;
     if (cfg.verbose) {

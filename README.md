@@ -1,6 +1,6 @@
 # pljxl
 
-Google の [libjxl](https://github.com/libjxl/libjxl)（JPEG XL リファレンス実装）を Windows x64 向けにビルドし、DxO PhotoLab 9 の「アプリケーションへエクスポート」から使えるようにした非公式ツールです。TIFF / PNG（8/16bit）を Windows 標準の WIC で読み、ICC プロファイルと EXIF を保持したまま JPEG XL（`.jxl`）にエンコードします。JPEG 入力は既定で可逆トランスコードします。
+Google の [libjxl](https://github.com/libjxl/libjxl)（JPEG XL リファレンス実装）を Windows x64 向けにビルドし、DxO PhotoLab 9 の「アプリケーションへエクスポート」から使えるようにした非公式ツールです。TIFF / PNG（8/16bit）を Windows 標準の WIC で読み、ICC プロファイル・EXIF・XMP を保持したまま JPEG XL（`.jxl`）にエンコードします。JPEG 入力は既定で可逆トランスコードします。
 
 > **非公式プロジェクトについて**
 > 本プロジェクトは Google や DxO Labs とは無関係の非公式ツールであり、提携・承認・スポンサー関係はありません。
@@ -16,6 +16,7 @@ Google の [libjxl](https://github.com/libjxl/libjxl)（JPEG XL リファレン�
 - 既定は損失あり `distance=1.0`（視覚的にロスレス）。`quality`（1〜100、100 はロスレス）や `distance` で調整可能
 - JPEG 入力は `JxlEncoderAddJPEGFrame` による**可逆トランスコード**（元の JPEG を完全再構成可能、既定 `jpeg_transcode=auto`）
 - ICC プロファイルと EXIF（カメラ・レンズ・露出・撮影日時・GPS など）を保持。EXIF の Orientation は JPEG XL の orientation にも反映
+- XMP を JXL の `xml ` ボックスとして保持（TIFF タグ 700 / PNG iTXt / JPEG APP1 XMP、`--no-xmp` で無効化）
 - effort（1〜10）、progressive、スレッド数（自動／指定）に対応
 - 静的リンクの x64 バイナリ（VC++ ランタイム不要）。`pljxl-<version>-windows-x64.zip` の 1 配布物
 
