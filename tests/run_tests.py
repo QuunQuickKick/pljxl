@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import ctypes
 import io
 import os
 import shutil
@@ -425,6 +426,39 @@ def main():
     rc, _, err = run(["-o", ow, "--overwrite", src])
     check(rc == 0 and sorted(os.listdir(ow)) == names,
           "overwrite keeps single set of names")
+
+    # Existing output held open by another process (no delete sharing):
+    # overwrite retries briefly, then saves under the next -1, -2 ... name.
+    lock_dir = os.path.join(WORK, "locked")
+    os.makedirs(lock_dir)
+    rc, _, err = run(["-o", lock_dir, "--suffix", "_lk", src])
+    check(rc == 0, f"locked setup: rc={rc} {err}")
+    locked_out = os.path.join(lock_dir, "photo_srgb_8_lk.jxl")
+    check(os.path.exists(locked_out), "locked setup output missing")
+    if os.path.exists(locked_out):
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateFileW.restype = ctypes.c_void_p
+        k32.CreateFileW.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        lock = k32.CreateFileW(locked_out, 0x80000000, 0x1, None, 3, 0, None)
+        check(lock not in (None, 0, 0xFFFFFFFFFFFFFFFF), "cannot open lock handle")
+        try:
+            rc, out, err = run(["-o", lock_dir, "--suffix", "_lk", src])
+            check(rc == 0, f"locked overwrite fallback: rc={rc} err={err!r}")
+            alt = os.path.join(lock_dir, "photo_srgb_8_lk-1.jxl")
+            check(os.path.exists(alt),
+                  f"locked overwrite should write -1 name: {os.listdir(lock_dir)}")
+            check("could not be replaced" in out,
+                  f"locked overwrite note missing: {out!r}")
+            check(os.path.exists(locked_out) and
+                  os.path.getsize(locked_out) > 0,
+                  "locked existing output must be left untouched")
+            check("->_lk-1.jxl" in out or "_lk-1.jxl" in out,
+                  f"progress should show the fallback name: {out!r}")
+        finally:
+            k32.CloseHandle(lock)
 
     # --- Options ------------------------------------------------------------
     opt = os.path.join(WORK, "opt")

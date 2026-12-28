@@ -53,7 +53,9 @@
    - **JPEG トランスコード**（`EncodeJxlFromJpeg`）: `JxlEncoderUseContainer(TRUE)`、`JxlEncoderStoreJPEGMetadata(TRUE)`、`JxlEncoderAddJPEGFrame()`、`JxlEncoderCloseInput()` → `ProcessOutput()`。EXIF / XMP / ICC などのメタデータは libjxl が JPEG から引き継ぐ（`keep_exif`・`keep_icc`・`keep_xmp` がすべて true であることが前提）。`effort` のみ設定。
 6. **書き込みと後片付け（`ProcessFile`）**
    - 出力先フォルダが無ければ作成。GUID ベースのランダムな一時名を `CREATE_NEW` で作成し、書き込み・`FlushFileBuffers` 後に `MoveFileExW` で本番ファイルへ移動（原子的置き換え）。
-   - `overwrite=false` の場合は置換なしで移動し、`ERROR_ALREADY_EXISTS` なら `-1`, `-2` … とリトライ。10000 個尽きたらエラー。
+   - `MoveFileExW` がアクセス拒否／共有違反／ロック違反で失敗した場合は 60ms 間隔で最大 4 回リトライする（ウイルス対策・インデクサ・同期クライアント等の一時ロック対策）。
+   - `overwrite=false` の場合は置換なしで移動し、`ERROR_ALREADY_EXISTS`（および既存ファイルがロックされていて置換できない場合）は `-1`, `-2` … とリトライ。10000 個尽きたらエラー。
+   - `overwrite=true` でも、移動先の既存ファイルが他プロセスに開かれている・読み取り専用などで置き換えられない場合（対象ファイルが存在し、エラーがアクセス拒否／共有違反／ロック違反）は `WriteResult::kBusy` を返し、`ProcessFile` が `-1`, `-2` … の別名で保存して `note: <既存名> could not be replaced ...; saved as <別名>` を出力する。既存ファイルは変更しない。
    - 入力が中間ファイル（`temp_suffixes` 一致）で `delete_temp=true`、かつ入出力が同一ファイルでない場合に限り、書き込み成功後に元ファイルを削除。
    - 1 ファイルごとに「入力 → 出力、解像度、元形式、画質設定（または JPEG lossless transcode）、effort、progressive、サイズ、bpp、ICC/EXIF/XMP の有無（実際に埋め込まれたかの判定）、処理時間、temp removed」を出力。
 7. **エラー時の動作**
@@ -65,7 +67,7 @@
 | 項目 | 内容 |
 |---|---|
 | 入出力の同一判定 | `GetFullPathNameW` による正規化比較に加え、既存ファイルは `GetFileInformationByHandle` のボリュームシリアル＋ファイル ID で比較（ハードリンク・シンボリックリンク・`.` や相対パスの別表記に対応） |
-| 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える |
+| 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える。既存出力がロック／読み取り専用で置換できない場合は一時ロック用のリトライ後に `-1`, `-2` … の別名で保存する |
 | 一時ファイル | GUID ベースのランダム名を `CREATE_NEW` で作成（予測可能な名前・既存ファイルの切り詰めを回避） |
 | パス検証 | `suffix` にパス区切りや不正なファイル名文字を許可しない |
 | サイズ上限 | 画素バッファ 2GiB（pljpegli 由来）、JPEG トランスコード入力 512MiB、ICC は 128 バイト以上・約 16MB 以下＋`acsp`検証＋色空間シグネチャとチャンネル数の一致を確認、XMP は 16 MiB 以下（読み込み・`xml ` ボックス共通、超過は警告スキップ）、EXIF 1 エントリ 60KB、Exif ボックスは 4 バイトオフセット＋TIFF ヘッダを検証、PNG eXIf 65KB 超はスキップ |

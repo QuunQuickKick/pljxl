@@ -743,7 +743,7 @@ std::wstring ChooseOutputPath(const std::wstring& input, const Config& cfg) {
   return candidate;
 }
 
-enum class WriteResult { kOk, kExists, kError };
+enum class WriteResult { kOk, kExists, kBusy, kError };
 
 std::wstring RandomToken() {
   GUID g = {};
@@ -815,11 +815,35 @@ WriteResult WriteFileAtomic(const std::wstring& path,
   }
   DWORD flags = MOVEFILE_WRITE_THROUGH;
   if (overwrite) flags |= MOVEFILE_REPLACE_EXISTING;
-  if (!MoveFileExW(tmp.c_str(), path.c_str(), flags)) {
-    DWORD e = GetLastError();
+  DWORD e = 0;
+  bool moved = false;
+  // Retry briefly for transient locks (antivirus, indexer, sync client).
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    if (MoveFileExW(tmp.c_str(), path.c_str(), flags)) {
+      moved = true;
+      break;
+    }
+    e = GetLastError();
+    const bool transient = (e == ERROR_ACCESS_DENIED ||
+                            e == ERROR_SHARING_VIOLATION ||
+                            e == ERROR_LOCK_VIOLATION);
+    if (!transient || attempt == 3) break;
+    Sleep(60);
+  }
+  if (!moved) {
     DeleteFileW(tmp.c_str());
     if (!overwrite && (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS))
       return WriteResult::kExists;
+    const bool busy_error = (e == ERROR_ACCESS_DENIED ||
+                             e == ERROR_SHARING_VIOLATION ||
+                             e == ERROR_LOCK_VIOLATION);
+    const bool dest_exists =
+        GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (busy_error && dest_exists) {
+      // Another process may hold the existing output open without delete
+      // sharing (or it is read-only). Caller can fall back to a unique name.
+      return overwrite ? WriteResult::kBusy : WriteResult::kExists;
+    }
     *err = L"cannot move output file into place (error " +
            std::to_wstring(e) + L")";
     return WriteResult::kError;
@@ -1007,6 +1031,26 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
   WriteResult wr = WriteResult::kError;
   if (cfg.overwrite) {
     wr = WriteFileAtomic(base, encoded, true, &werr);
+    if (wr == WriteResult::kBusy) {
+      // The existing output file is in use or read-only and cannot be
+      // replaced. Keep the export working by choosing the next -1, -2, ...
+      // name instead of failing.
+      for (int n = 1; n < 10000; ++n) {
+        output = InsertCounter(base, n);
+        if (PathsEquivalent(input, output)) continue;
+        wr = WriteFileAtomic(output, encoded, false, &werr);
+        if (wr != WriteResult::kExists) break;
+      }
+      if (wr == WriteResult::kExists) {
+        *error = L"cannot find a unique output file name for " + base;
+        return false;
+      }
+      if (wr == WriteResult::kOk) {
+        out->Info(L"note: " + fs::path(base).filename().wstring() +
+                  L" could not be replaced (in use or read-only); saved as " +
+                  fs::path(output).filename().wstring());
+      }
+    }
   } else {
     // No-overwrite: move without replacing and retry -1, -2, ... on collision.
     for (int n = 0; n < 10000; ++n) {
