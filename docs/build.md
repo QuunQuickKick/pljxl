@@ -1,0 +1,149 @@
+# ビルド・テスト・リリース
+
+## 必要なもの
+
+- Windows 10 / 11 x64
+- Visual Studio 2022 Build Tools（C++ x64 ツールチェーン、CMake、Ninja 同梱のもの）または Visual Studio 2022
+- Git、PowerShell 5.1 以上
+- （テストを実行する場合のみ）Python 3
+
+## ビルド手順
+
+```powershell
+# リポジトリを取得（libjxl はサブモジュール。build.ps1 が必要なものを初期化します）
+git clone <repository-url> pljxl
+cd pljxl
+
+# テストも実行する場合は Python 仮想環境を用意
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r tests\requirements.txt
+
+# サブモジュール初期化〜ビルド〜dist 作成〜テストまで自動
+.\build.ps1
+
+# バージョンを指定してビルド（0.1.0 / v0.1.0 のどちらでも可）
+.\build.ps1 -Version 0.1.0
+
+# クリーンビルド
+.\build.ps1 -Clean
+
+# テストをスキップしてビルドのみ
+.\build.ps1 -SkipTests
+```
+
+### `build.ps1` の引数
+
+| 引数 | 説明 |
+|---|---|
+| `-Version <ver>` | `pljxl.exe` のバージョンを上書き（既定は `pljxl\CMakeLists.txt` の `PLJXL_VERSION` = `0.1.0`）。先頭の `v` は除去され、SemVer 形式を検証 |
+| `-Clean` | `build\`、`dist\` を削除してからビルド |
+| `-SkipTests` | Python テストを実行しない |
+
+### `build.ps1` が行うこと
+
+1. ルートの `libjxl` サブモジュール（未初期化なら）と、その中で必要なサブモジュール（`third_party/highway` / `third_party/brotli` / `third_party/skcms`）を `--depth 1` で初期化（`lcms` / `sjpeg` / `libpng` / `zlib` / `libjpeg-turbo` / `googletest` / `testdata` は未使用のため省略）。
+2. libjxl を `build\libjxl` で CMake + Ninja 構成し、静的ライブラリ `jxl` / `jxl_cms` / `jxl_threads` をビルド。
+   - `BUILD_SHARED_LIBS=OFF`、`JPEGXL_STATIC=ON`（`/MT` の静的実行ファイル）、`BUILD_TESTING=OFF`
+   - `JPEGXL_ENABLE_TOOLS/DEVTOOLS/BENCHMARK/EXAMPLES/DOXYGEN/MANPAGES/JNI/OPENEXR/SJPEG/VIEWERS/PLUGINS/TCMALLOC/COVERAGE/FUZZERS=OFF`
+   - `JPEGXL_ENABLE_SKCMS=ON`（skcms を使用）、`JPEGXL_ENABLE_TRANSCODE_JPEG=ON`（JPEG 可逆トランスコード）、`JPEGXL_ENABLE_BOXES=ON`（Exif ボックス）
+   - ビルドターゲットは `jxl` / `jxl_threads` / `jxl_cms` のみ（tools や cjxl/djxl はビルドしない）
+3. `pljxl\` の `pljxl.exe` とテスト用の `jxlprobe.exe` を `build\pljxl` でビルド（libjxl の静的ライブラリ、Highway、Brotli、WIC をリンク）。`-Version` 指定時は `-DPLJXL_VERSION=<ver>` を渡す。
+   - `jxlprobe.exe` はテスト専用の補助ツール（出力 `.jxl` の元 ICC / Exif ボックス / 基本情報を libjxl デコーダ API で検査する）。配布物には含めない。
+4. 配布用フォルダ `dist\` を作成する。
+   - `pljxl.exe`・`pljxl.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jxl-LICENSE` / `jxl-PATENTS` / `LICENSE.highway` / `LICENSE.brotli` / `LICENSE.skcms` の 5 ファイル）
+   - `build\jxl-version.txt`（`<libjxl-version>-<short-commit>` 形式、CI の zip 名用）をサブモジュールの上流コミットと `libjxl\lib\CMakeLists.txt` のバージョンから生成する。
+
+- 2〜3 の CMake 構成では `pljxl\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で注入し、MSVC の `/d1trimfile:<リポジトリルート>` を全コンパイル（highway / brotli / libjxl / pljxl）に適用します。これにより `__FILE__` にビルド環境の絶対パスが残りません（リポジトリには特定のユーザー名やパスをハードコードしません）。
+- 新しい CMake（4 系以降）では、古い `cmake_minimum_required` を持つ third_party がエラーになるため、全構成に `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` を渡しています（古い CMake では無視されます）。
+- ビルドログは `build\*.log` に出力されます（Git 管理外）。
+
+## テスト
+
+`.venv`（`tests\requirements.txt` のパッケージ入り）がある場合、`build.ps1` は最後に `tests\run_tests.py` を実行します。手動で実行する場合:
+
+```powershell
+# 合成テスト画像を tests\data に生成（外部写真は不要）
+.\.venv\Scripts\python.exe tests\make_testdata.py
+
+# ローカルの JPEG 写真を画素ソースに使いたい場合（任意）
+.\.venv\Scripts\python.exe tests\make_testdata.py --samples C:\path\to\photos
+
+# テスト実行
+.\.venv\Scripts\python.exe tests\run_tests.py
+```
+
+- `tests\make_testdata.py` は合成画像（1800×1200、sRGB ICC、GPS を含む EXIF、合成の広色域 ICC プロファイル「Test Wide Gamut RGB」）を生成します。DxO のサンプル写真など外部の素材には依存しません。
+- 生成される `tests\data\` と `tests\work\` は Git 管理外です（`.gitignore` 済み）。
+- テストは `imagecodecs`（libjxl ベース）で出力 `.jxl` をデコードして検証し、`jxlprobe.exe`（libjxl デコーダ API）で元 ICC プロファイル・Exif ボックス・codestream ヘッダを検証します。
+- テスト内容: 16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG（可逆トランスコードのビット完全再構成を含む）、グレースケール 16bit、広色域 ICC（ロスレスでバイト完全一致）、ロスレス（`--lossless` / `-q 100` / `-d 0` / progressive lossless）のビット完全一致、16bit 精度が 8bit より優れること、EXIF 保持（GPS 含む）と Orientation の codestream 反映、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、パス別名での自己上書き防止、`jpeg_transcode` の auto/on/off と CMYK JPEG のフォールバック、`--no-exif` / `--no-icc`、effort / threads / progressive オプション、CLI 優先順位、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、ログ出力。
+
+## ディレクトリ構成
+
+```
+pljxl\
+├─ .gitignore
+├─ .gitmodules                  libjxl（git サブモジュール、v0.13.0 固定）
+├─ .github\workflows\build.yml  GitHub Actions（ビルド・テスト・タグリリース）
+├─ LICENSE                      本プロジェクトのライセンス（BSD-3-Clause）
+├─ THIRD_PARTY_NOTICES.md       依存ライブラリのライセンス一覧
+├─ README.md                    入口ドキュメント
+├─ build.ps1                    ビルドスクリプト
+├─ docs\                        詳細ドキュメント（usage / configuration / build / technical）
+├─ libjxl\                      libjxl/libjxl（git サブモジュール、v0.13.0）
+├─ pljxl\                       pljxl のソース
+│  ├─ CMakeLists.txt
+│  ├─ pljxl.ini
+│  ├─ trim_paths.cmake          ビルド時の絶対パス除去
+│  └─ src\ (main.cc, win_decode.cc, exif.cc, encode.cc, common.cc ...)
+├─ tests\
+│  ├─ make_testdata.py          合成テスト画像の生成
+│  ├─ run_tests.py              エンドツーエンドテスト
+│  ├─ jxl_probe.c               テスト用の JXL 検査ツール（jxlprobe.exe）
+│  └─ requirements.txt          テスト用 Python パッケージ
+├─ dist\                        配布物（Git 管理外）
+├─ build\ .venv\                ビルド・テスト生成物（Git 管理外）
+└─ tests\data\ tests\work\      生成テストデータ（Git 管理外）
+```
+
+## CI/CD（GitHub Actions）
+
+`.github\workflows\build.yml` が以下を実行します。
+
+- **トリガー**: `main` への push、Pull Request、`v*` タグの push、手動実行（`workflow_dispatch`）
+- **build ジョブ（`windows-latest`）**
+  1. チェックアウト（サブモジュールは取得せず、`build.ps1` に取得させる）
+  2. Python 3.13 のセットアップと `.venv` へのテスト依存インストール
+  3. タグビルド時は `v` を除いたバージョンを取得し、`pljxl\CMakeLists.txt` の `PLJXL_VERSION` と一致するか検証
+  4. `.\build.ps1 -Version <ver>`（タグ以外は既定値）でビルド＋テスト
+  5. `dist\*` を `pljxl-<version>-windows-x64.zip` に圧縮し、artifact `release-zips` として保存
+- **release ジョブ（`v*` タグのみ、`ubuntu-latest`、`contents: write`）**
+  - artifact をダウンロードし、`gh release create` で GitHub Release を作成（`--generate-notes`）して zip を添付。タグに `-` が含まれる場合（例: `v0.2.0-beta.1`）は Pre-release として作成
+
+### タグリリース運用
+
+```powershell
+# 1. バージョンを更新してコミット（初回は 0.1.0 で設定済み）
+#    pljxl\CMakeLists.txt の PLJXL_VERSION を更新
+git add -A
+git commit -m "Release v0.1.0"
+
+# 2. 注釈付きタグを作成して push
+git tag -a v0.1.0 -m "pljxl v0.1.0"
+git push origin main
+git push origin v0.1.0
+```
+
+- タグを push すると CI がビルド・テスト・zip 作成を行い、Releases に `v0.1.0` と `pljxl-0.1.0-windows-x64.zip` が作成されます。
+- zip の中身: `pljxl.exe` / `pljxl.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 5 ファイル。
+- タグ名と `PLJXL_VERSION` が一致しない場合はビルドジョブが失敗します。
+
+## バージョン運用
+
+SemVer の `0.y.z`（初期開発）で運用します。
+
+- 現在のバージョン: **0.1.0**（初期プレビュー）
+- `0.1.1` — バグ修正・ドキュメントのみ
+- `0.2.0` — オプション追加、設定キー追加、出力名や挙動の変更（0.x では破壊的変更も minor 側で吸収）
+- `1.0.0` — CLI オプション・`pljxl.ini` のキー・出力命名規則が固まり、実運用を経てから
+- ローカルビルドの既定バージョンは `pljxl\CMakeLists.txt` の `PLJXL_VERSION`。CI ではタグから `-Version` で上書きし、両者の一致を検証します。
+- リンクする libjxl のバージョンは `--version` とログのヘッダ（`libjxl 0.13.0 (git 5a7da83)`）で確認できます。

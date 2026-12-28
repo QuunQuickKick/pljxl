@@ -1,0 +1,96 @@
+# 技術メモ
+
+## `pljxl.exe` の処理フロー
+
+1. **起動・設定**
+   - GUI サブシステムの exe（`wWinMain`）。PhotoLab から起動してもコンソールウィンドウを出さない。ターミナルやリダイレクトから起動された場合は親のコンソール／標準出力へ進捗を書き出す。
+   - `CommandLineToArgvW` で引数を取得（PhotoLab は `"パス"` 形式で渡す）。
+   - exe と同じフォルダの `pljxl.ini` を読み込み、CLI 引数で上書きする。
+   - ログは `%LOCALAPPDATA%\pljxl\pljxl.log` に追記（2MB で `.old` にローテーション）。コンソールがない状態でエラーになった場合はメッセージボックスを表示。
+2. **入力判定と JPEG 可逆トランスコード（`main.cc`）**
+   - ファイル先頭のマジックバイトで JPEG（`FF D8 FF`）を判定。
+   - `jpeg_transcode` が `auto`/`on` で、`keep_exif` と `keep_icc` が両方 true の場合、ファイル全体を読み込み（上限 512 MiB）`EncodeJxlFromJpeg()` を呼ぶ。
+   - `EncodeJxlFromJpeg()` は `JxlEncoderStoreJPEGMetadata(TRUE)` + `JxlEncoderAddJPEGFrame()` で JPEG ビットストリームを直接トランスコード（コンテナ必須）。成功時は WIC デコードを行わない。
+   - `auto` で失敗した場合（CMYK JPEG など）はノートを出力して WIC 画素エンコードへフォールバック。`on` の場合はエラー終了。
+   - 進行ログ用の解像度は JPEG の SOF マーカーから自前で読む。
+3. **デコード（`win_decode.cc`、画素パス）**
+   - ファイル先頭のマジックバイトで形式（TIFF / PNG / JPEG / BMP / GIF）を判定。
+   - WIC で 1 フレーム目を読み込み、ネイティブのピクセル形式から 8/16bit・RGB/グレーを判定して `24bppRGB` / `48bppRGB` / `8bppGray` / `16bppGray` に変換。
+   - 16bit 入力は 16bit のまま保持する。
+   - **ICC**: `GetColorContexts` から取得（PNG の iCCP、TIFF のタグ 34675 へのフォールバックあり）。サイズ上限と `acsp` シグネチャを検証。
+   - **EXIF**: JPEG は APP1 の `Exif\0\0` セグメント、PNG は `eXIf` チャンクを取得。TIFF は WIC のメタデータリーダーで IFD0・ExifIFD・GPS・Interop のタグを読み、EXIF APP1（TIFF 構造）を組み立て直す（`exif.cc`）。許可タグのホワイトリスト方式。
+   - メタデータは `WICDecodeMetadataCacheOnDemand` で読み、壊れた EXIF があっても画素のデコードは成功させる。
+4. **出力名の決定**
+   - `temp_suffixes`（既定 `_DxO` / `_openWith`、ini で変更可）に一致する接尾辞を除去し、`元名 + suffix（既定 _jxl） + .jxl` を生成。`元名.ARW_DxO` のように元の拡張子が残る場合も除去。
+   - 出力先は入力と同じフォルダ、または `outdir`。
+   - 出力候補が入力と同一ファイル（フルパス正規化＋ボリュームシリアル／ファイル ID で判定）になる場合は `_jxl` を付けて回避。
+5. **エンコード（`encode.cc`、libjxl 公開 C API）**
+   - `JxlEncoderCreate` → スレッドランナー設定 → `JxlEncoderFrameSettingsCreate`。
+   - **スレッド**: `JxlThreadParallelRunnerCreate(NULL, workers)` + `JxlEncoderSetParallelRunner`。`threads=0` は `JxlThreadParallelRunnerDefaultNumWorkerThreads()`、上限 256。ランナーはエンコーダより長く生存させる（宣言順で制御）。
+   - **フレーム設定**:
+     - `JXL_ENC_FRAME_SETTING_EFFORT` = `effort`（1〜10）
+     - `progressive=true`: `JXL_ENC_FRAME_SETTING_PROGRESSIVE_AC=1`、`JXL_ENC_FRAME_SETTING_PROGRESSIVE_DC=1`（cjxl `-p` 相当）。ロスレス時はさらに `JXL_ENC_FRAME_SETTING_RESPONSIVE=1`（modular の progressive/Squeeze）
+     - `JxlEncoderSetFrameDistance(fs, EffectiveDistance(opt))`（`quality` は `JxlEncoderDistanceFromQuality()` で変換）
+     - ロスレス（`lossless` / `quality>=100` / `distance<=0`）なら `JxlEncoderSetFrameLossless(fs, TRUE)` と距離 0
+   - **基本情報**（`JxlEncoderInitBasicInfo` → `JxlEncoderSetBasicInfo`）:
+     - `xsize` / `ysize`、`bits_per_sample` = 8 or 16、`exponent_bits_per_sample=0`、`num_color_channels` = 1 or 3、`num_extra_channels=0`、`alpha_bits=0`
+     - `uses_original_profile` = ロスレス時 true、損失あり時 false（XYB / VarDCT、cjxl と同じ）
+     - `orientation` = 元 EXIF の Orientation タグ（1〜8、無ければ 1）。WIC は回転しないため画素と整合する
+   - **色エンコーディング**:
+     - ICC が `IsIccCompatible()`（サイズ 128〜kMaxIccBytes、`acsp`、RGB 画像には `RGB `、グレー画像には `GRAY`）なら `JxlEncoderSetICCProfile()`。4 MiB 超なら codestream level 10 を設定。
+     - それ以外は `JxlColorEncodingSetToSRGB()`（グレー／RGB）を `JxlEncoderSetColorEncoding()` で明示。
+   - **EXIF ボックス**:
+     - `img.exif`（`Exif\0\0` + TIFF）を検証し、先頭 4 バイトを 0（TIFF ヘッダオフセット）にした `[0,0,0,0] + TIFF` を `JxlEncoderAddBox("Exif", ..., compress=FALSE)` で追加（libjxl 公式エンコーダと同じ形式）。
+     - ボックスを使う場合は `JxlEncoderUseContainer(TRUE)`、追加後に `JxlEncoderCloseBoxes()`。
+   - **画素**: `JxlPixelFormat`（`num_channels` = 1/3、`JXL_TYPE_UINT8` / `JXL_TYPE_UINT16`、`JXL_NATIVE_ENDIAN`）で `JxlEncoderAddImageFrame()`。
+   - `JxlEncoderCloseInput()` → `JxlEncoderProcessOutput()` を 64 KiB バッファで `JXL_ENC_SUCCESS` まで繰り返し、出力ベクタに連結。
+   - **JPEG トランスコード**（`EncodeJxlFromJpeg`）: `JxlEncoderUseContainer(TRUE)`、`JxlEncoderStoreJPEGMetadata(TRUE)`、`JxlEncoderAddJPEGFrame()`、`JxlEncoderCloseInput()` → `ProcessOutput()`。メタデータは libjxl が JPEG から引き継ぐ。`effort` のみ設定。
+6. **書き込みと後片付け（`ProcessFile`）**
+   - 出力先フォルダが無ければ作成。GUID ベースのランダムな一時名を `CREATE_NEW` で作成し、書き込み・`FlushFileBuffers` 後に `MoveFileExW` で本番ファイルへ移動（原子的置き換え）。
+   - `overwrite=false` の場合は置換なしで移動し、`ERROR_ALREADY_EXISTS` なら `-1`, `-2` … とリトライ。10000 個尽きたらエラー。
+   - 入力が中間ファイル（`temp_suffixes` 一致）で `delete_temp=true`、かつ入出力が同一ファイルでない場合に限り、書き込み成功後に元ファイルを削除。
+   - 1 ファイルごとに「入力 → 出力、解像度、元形式、画質設定（または JPEG lossless transcode）、effort、progressive、サイズ、bpp、ICC/EXIF の有無、処理時間、temp removed」を出力。
+7. **エラー時の動作**
+   - 複数ファイルは 1 つ失敗しても残りを続行し、1 つでも失敗があれば終了コード 1（引数エラーは 2、成功は 0）。
+   - ファイル処理ごと・`wWinMain` 全体で例外を捕捉し、異常終了しない。
+
+## 安全性・堅牢性の設計
+
+| 項目 | 内容 |
+|---|---|
+| 入出力の同一判定 | `GetFullPathNameW` による正規化比較に加え、既存ファイルは `GetFileInformationByHandle` のボリュームシリアル＋ファイル ID で比較（ハードリンク・シンボリックリンク・`.` や相対パスの別表記に対応） |
+| 上書き | `--no-overwrite` は置換なし移動＋連番リトライ。`overwrite=true` でも入出力が同一ファイルになる場合は出力名を変える |
+| 一時ファイル | GUID ベースのランダム名を `CREATE_NEW` で作成（予測可能な名前・既存ファイルの切り詰めを回避） |
+| パス検証 | `suffix` にパス区切りや不正なファイル名文字を許可しない |
+| サイズ上限 | 画素バッファ 2GiB（pljpegli 由来）、JPEG トランスコード入力 512MiB、ICC は 128 バイト以上・約 16MB 以下＋`acsp`検証＋色空間シグネチャとチャンネル数の一致を確認、EXIF 1 エントリ 60KB、Exif ボックスは 4 バイトオフセット＋TIFF ヘッダを検証、PNG eXIf 65KB 超はスキップ |
+| メタデータ読み込み | JPEG/PNG の EXIF スキャンはファイル先頭 64MB まで。WIC の PROPVARIANT は null・巨大配列をガード |
+| Orientation 読み取り | EXIF の IFD0 を境界チェック付きで走査（リトル／ビッグエンディアン対応、不正値は 1 にフォールバック） |
+| 例外安全 | `std::bad_alloc` やファイルシステム例外を捕捉してエラー報告 |
+| 入力形式 | マジックバイトで形式を判定し、WIC のデコーダでデコード。RAW/DNG は非対応 |
+| libjxl エラー | `JxlEncoderGetError()` のエラー種別をメッセージに含める。`auto` の JPEG トランスコード失敗のみ画素パスへフォールバック |
+
+## 各 exe の構成・リンク
+
+| コンポーネント | ライセンス | `pljxl.exe` | `jxlprobe.exe`（テスト専用） |
+|---|---|---|---|
+| libjxl（v0.13.0 固定） | BSD-3-Clause ＋ PATENTS | ✓ | ✓ |
+| Highway | Apache-2.0 または BSD-3-Clause | ✓ | ✓ |
+| Brotli | MIT | ✓（enc / dec / common） | ✓（enc / dec / common） |
+| skcms | BSD-3-Clause | ✓（jxl_cms に内包） | ✓（jxl_cms に内包） |
+| lcms2 | MIT | – | – |
+| sjpeg | Apache-2.0 | – | – |
+| libpng / zlib | PNG License v2 / zlib | – | – |
+| libjpeg-turbo | IJG ほか | – | – |
+| googletest / testdata | BSD-3-Clause ほか | – | – |
+
+- `pljxl.exe` は libjxl（`jxl` / `jxl_cms` / `jxl_threads`）、Highway、Brotli、skcms、および Windows 標準の WIC／システム DLL のみに依存。
+- すべて x64・静的リンク（`/MT`）。`jxlprobe.exe` はテスト用で配布物には含めない。
+- ライセンス全文は `dist\licenses\` と `THIRD_PARTY_NOTICES.md` を参照。
+- JPEG 可逆トランスコード（`JxlEncoderAddJPEGFrame`）は libjxl 本体に含まれるため、libjpeg-turbo は不要。
+
+## libjxl サブモジュールとパス除去
+
+- `libjxl\` は `libjxl/libjxl` を `v0.13.0`（`5a7da83447212fe4900fc29ce97430b881caa67e`）で固定した git サブモジュール。ソースはリポジトリに含めず、`build.ps1` が必要なサブモジュール（`third_party/highway`、`third_party/brotli`、`third_party/skcms`）だけを `--depth 1` で取得する。
+- ビルド時は `pljxl\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で libjxl と pljxl の全 CMake 構成に注入し、MSVC の `/d1trimfile:<リポジトリルート>` を適用する。これにより `__FILE__` にビルド環境の絶対パスが残らない。
+- `tests\make_testdata.py` は合成画像・合成 ICC・合成 EXIF（GPS 含む）を生成し、外部の著作物に依存しない。
+- `tests\jxl_probe.c` は libjxl の公開デコーダ API（`JxlDecoderGetColorAsICCProfile(..., JXL_COLOR_PROFILE_TARGET_ORIGINAL, ...)`、ボックス API、`JxlDecoderSetKeepOrientation`）で `.jxl` を検査するテスト専用ツール。

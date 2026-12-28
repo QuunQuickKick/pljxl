@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
+//
+// Shared helpers for pljxl (PhotoLab + libjxl wrapper).
+#pragma once
+
+#include <windows.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pl {
+
+// Maximum ICC profile size accepted from source files. Matches the upper
+// bound used by pljpegli; libjxl itself can encode larger profiles at
+// codestream level 10, but 4 MiB is the level-5 limit.
+constexpr size_t kMaxIccBytes = 255u * (65533u - 12u - 2u);
+
+struct DecodedImage {
+  uint32_t width = 0;
+  uint32_t height = 0;
+  bool is_16bit = false;
+  int channels = 3;  // 3 = RGB, 1 = grayscale
+  std::vector<uint8_t> pixels;  // tightly packed rows, native endian
+  std::vector<uint8_t> icc;     // raw ICC profile bytes (may be empty)
+  std::vector<uint8_t> exif;    // APP1 payload including "Exif\0\0" (may be empty)
+  std::wstring format;          // human readable, e.g. "TIFF 16-bit RGB"
+};
+
+struct EncodeOptions {
+  // Quality mode. `lossless` overrides quality/distance. quality == 100 and
+  // distance <= 0 also mean lossless (matching cjxl).
+  bool lossless = false;
+  bool use_quality = false;  // true: use `quality`, false: use `distance`
+  int quality = 90;          // 1..100
+  float distance = 1.0f;     // Butteraugli distance 0..25
+  int effort = 7;            // 1..10
+  bool progressive = false;  // progressive / responsive decoding
+  int threads = 0;           // 0 = auto, otherwise worker thread count
+  bool keep_exif = true;
+  bool keep_icc = true;
+  std::string jpeg_transcode = "auto";  // auto | on | off
+};
+
+std::string WideToUtf8(const std::wstring& w);
+std::wstring Utf8ToWide(const std::string& s);
+std::wstring Trim(const std::wstring& s);
+std::wstring ToLower(const std::wstring& s);
+bool StartsWithNoCase(const std::wstring& s, const std::wstring& prefix);
+bool EndsWithNoCase(const std::wstring& s, const std::wstring& suffix);
+bool ParseBool(const std::wstring& s, bool* out);
+bool ReadWholeFile(const std::wstring& path, std::vector<uint8_t>* data,
+                   size_t max_size);
+// Reads at most `max_size` bytes from the beginning of the file. Useful for
+// scanning JPEG/PNG headers without loading multi-hundred-megabyte files.
+bool ReadFilePrefix(const std::wstring& path, size_t max_size,
+                    std::vector<uint8_t>* data);
+
+}  // namespace pl
