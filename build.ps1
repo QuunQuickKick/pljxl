@@ -182,8 +182,14 @@ Invoke-DevStep 'libjxl-build' ("`"$cmake`" --build `"$libjxlBuildFwd`" --target 
 Write-Step '3/4 Building pljxl.exe (front-end)'
 $wrapperSrc = (Join-Path $root 'pljxl') -replace '\\', '/'
 $wrapperBuild = (Join-Path $buildDir 'pljxl') -replace '\\', '/'
-$versionArg = if ($Version) { "-DPLJXL_VERSION=`"$Version`"" } else { '' }
-Invoke-DevStep 'pljxl-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DLIBJXL_ROOT=`"$libjxlSrcFwd`" -DLIBJXL_BUILD=`"$libjxlBuildFwd`" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $versionArg $trimArgs")
+# Pass the version override through the environment so no stale CMake cache
+# entry survives a later build without -Version.
+if ($Version) {
+  $env:PLJXL_VERSION_OVERRIDE = $Version
+} else {
+  Remove-Item Env:PLJXL_VERSION_OVERRIDE -ErrorAction SilentlyContinue
+}
+Invoke-DevStep 'pljxl-configure' ("`"$cmake`" -S `"$wrapperSrc`" -B `"$wrapperBuild`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release -DLIBJXL_ROOT=`"$libjxlSrcFwd`" -DLIBJXL_BUILD=`"$libjxlBuildFwd`" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $trimArgs")
 Invoke-DevStep 'pljxl-build' ("`"$cmake`" --build `"$wrapperBuild`" --parallel")
 
 # --- 4. Package dist/ --------------------------------------------------------

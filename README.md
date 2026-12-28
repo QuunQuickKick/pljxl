@@ -14,7 +14,7 @@ Google の [libjxl](https://github.com/libjxl/libjxl)（JPEG XL リファレン�
 - 16bit TIFF / PNG を 16bit のまま libjxl に渡す（8bit に丸めない）
 - ロスレス（`--lossless` / `lossless=true`）は modular モードで 16bit を完全可逆保存。ICC もバイト単位で保持
 - 既定は損失あり `distance=1.0`（視覚的にロスレス）。`quality`（1〜100、100 はロスレス）や `distance` で調整可能
-- JPEG 入力は `JxlEncoderAddJPEGFrame` による**可逆トランスコード**（元の JPEG を完全再構成可能、既定 `jpeg_transcode=auto`）
+- JPEG 入力は `JxlEncoderAddJPEGFrame` による**可逆トランスコード**（元の JPEG を完全再構成可能、既定 `jpeg_transcode=auto`。EXIF・ICC・XMP をすべて保持する設定のときのみ実行）
 - ICC プロファイルと EXIF（カメラ・レンズ・露出・撮影日時・GPS など）を保持。EXIF の Orientation は JPEG XL の orientation にも反映
 - XMP を JXL の `xml ` ボックスとして保持（TIFF タグ 700 / PNG iTXt / JPEG APP1 XMP、`--no-xmp` で無効化）
 - effort（1〜10）、progressive、スレッド数（自動／指定）に対応

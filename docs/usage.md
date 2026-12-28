@@ -95,8 +95,8 @@
 # JPEG を画素として再エンコード（quality 90、lossy JXL）
 .\dist\pljxl.exe --jpeg-transcode off -q 90 photo.jpg
 
-# 中間ファイルを残す / EXIF・ICC を入れない / 上書きしない
-.\dist\pljxl.exe --keep-temp --no-exif --no-icc --no-overwrite photo.tif
+# 中間ファイルを残す / EXIF・ICC・XMP を入れない / 上書きしない
+.\dist\pljxl.exe --keep-temp --no-exif --no-icc --no-xmp --no-overwrite photo.tif
 
 # ヘルプ・バージョン
 .\dist\pljxl.exe --help
@@ -164,7 +164,7 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **「cannot decode image」と出る**: エクスポート形式が DNG・RAW・「元ファイル（未処理）」になっていないか確認し、TIFF / PNG / JPEG に変更してください。
 - **「libjxl encoding failed」と出る**: まれに壊れた ICC プロファイルなどが原因になることがあります。`--no-icc` を試してください。
 - **JPEG を指定したのに画質オプションが効かない**: 既定の `jpeg_transcode=auto` は JPEG を可逆トランスコードするため、`distance` / `quality` は使われません。画素として再エンコードするには `--jpeg-transcode off` を指定してください。
-- **`--jpeg-transcode on` でエラーになる**: その JPEG は可逆トランスコードできない形式（CMYK や特殊な可逆 JPEG など）か、`--no-exif` / `--no-icc` と併用されています。`auto` または `off` を使用してください。
+- **`--jpeg-transcode on` でエラーになる**: その JPEG は可逆トランスコードできない形式（CMYK や特殊な可逆 JPEG など）か、`--no-exif` / `--no-icc` / `--no-xmp` と併用されています。`auto` または `off` を使用してください。
 - **出力が元画像と同じフォルダに出て困る**: `pljxl.ini` の `outdir=` に出力先フォルダを指定してください。
 - **既存の `_jxl.jxl` を上書きしたくない**: `overwrite=false` にしてください。
 - **中間の `_DxO.tif` を残したい**: `delete_temp=false` にしてください。

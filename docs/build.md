@@ -47,7 +47,7 @@ python -m venv .venv
    - `JPEGXL_ENABLE_TOOLS/DEVTOOLS/BENCHMARK/EXAMPLES/DOXYGEN/MANPAGES/JNI/OPENEXR/SJPEG/VIEWERS/PLUGINS/TCMALLOC/COVERAGE/FUZZERS=OFF`
    - `JPEGXL_ENABLE_SKCMS=ON`（skcms を使用）、`JPEGXL_ENABLE_TRANSCODE_JPEG=ON`（JPEG 可逆トランスコード）、`JPEGXL_ENABLE_BOXES=ON`（Exif ボックス）
    - ビルドターゲットは `jxl` / `jxl_threads` / `jxl_cms` のみ（tools や cjxl/djxl はビルドしない）
-3. `pljxl\` の `pljxl.exe` とテスト用の `jxlprobe.exe` を `build\pljxl` でビルド（libjxl の静的ライブラリ、Highway、Brotli、WIC をリンク）。`-Version` 指定時は `-DPLJXL_VERSION=<ver>` を渡す。
+3. `pljxl\` の `pljxl.exe` とテスト用の `jxlprobe.exe` を `build\pljxl` でビルド（libjxl の静的ライブラリ、Highway、Brotli、WIC をリンク）。`-Version` 指定時は環境変数 `PLJXL_VERSION_OVERRIDE` でバージョンを渡す（既定値は `pljxl\CMakeLists.txt` の `PLJXL_VERSION`。CMake のキャッシュに古いバージョンが残らない）。
    - `jxlprobe.exe` はテスト専用の補助ツール（出力 `.jxl` の元 ICC / Exif ボックス / 基本情報を libjxl デコーダ API で検査する）。配布物には含めない。
 4. 配布用フォルダ `dist\` を作成する。
    - `pljxl.exe`・`pljxl.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jxl-LICENSE` / `jxl-PATENTS` / `LICENSE.highway` / `LICENSE.brotli` / `LICENSE.skcms` の 5 ファイル）

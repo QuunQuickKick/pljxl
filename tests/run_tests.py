@@ -23,6 +23,13 @@ import make_testdata
 
 XMP = make_testdata.synthetic_xmp()
 
+
+def xmp_of_size(n):
+    head = b'<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+    tail = b"</x:xmpmeta>"
+    return head + b" " * (n - len(head) - len(tail)) + tail
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "tests", "data")
 WORK = os.path.join(ROOT, "tests", "work")
@@ -548,6 +555,8 @@ def main():
     if os.path.exists(p_ne):
         m = probe_meta(p_ne)
         check(m["exif"] == b"", "auto + --no-exif should drop EXIF")
+        check(m["xmp"] == XMP and len(m["icc"]) > 0,
+              "auto + --no-exif should keep XMP and ICC")
         check(imagecodecs.jpegxl_decode(read_bytes(p_ne)).shape == (1200, 1800, 3),
               "auto + --no-exif output should decode")
 
@@ -560,6 +569,8 @@ def main():
         m = probe_meta(p_ni)
         check(m["icc"] != jsrc_icc and profile_desc(m["icc"]) == "sRGB",
               "auto + --no-icc should not embed the source ICC")
+        check(m["xmp"] == XMP and len(m["exif"]) > 0,
+              "auto + --no-icc should keep EXIF and XMP")
 
     # auto + --no-xmp: pixel fallback; XMP dropped, EXIF/ICC kept
     rc, out, err = run(["-o", jt, "--suffix", "_noxmp", "--jpeg-transcode", "auto",
@@ -893,6 +904,19 @@ def main():
         check(m["xmp"] == big_xmp,
               f"pljxl should keep the full 70KB XMP ({len(m['xmp'])} bytes)")
         check("XMP yes" in out, f"large XMP log should be XMP yes: {out!r}")
+
+    # (c2) XMP size boundary for JPEG APP1: pljxl stores both sizes fully
+    for n in (65504, 65505):
+        xd = xmp_of_size(n)
+        bp = os.path.join(xmpdir, f"xmp_{n}.png")
+        make_testdata.write_png16(bp, np.zeros((16, 16, 3), np.uint8), b"", b"", xd)
+        rc, out, err = run(["-o", xmpdir, "--suffix", f"_{n}", bp])
+        p2 = os.path.join(xmpdir, f"xmp_{n}_{n}.jxl")
+        check(rc == 0 and os.path.exists(p2), f"XMP boundary {n}: rc={rc} {err}")
+        if os.path.exists(p2):
+            check(probe_meta(p2)["xmp"] == xd,
+                  f"pljxl should keep {n}-byte XMP intact")
+            check("too large" not in out, f"pljxl should not warn for {n} bytes")
 
     # (d) JPEG with an Extended XMP segment: warning, main XMP kept
     ext_jpg = os.path.join(xmpdir, "xmp_extended.jpg")

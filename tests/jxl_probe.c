@@ -194,7 +194,10 @@ int main(int argc, char** argv) {
       }
     } else if (st == JXL_DEC_BOX) {
       JxlBoxType type;
-      active = NULL;
+      if (active) {
+        CaptureRelease(dec, active);
+        active = NULL;
+      }
       if (JxlDecoderGetBoxType(dec, type, JXL_TRUE) == JXL_DEC_SUCCESS) {
         if (memcmp(type, "Exif", 4) == 0) {
           active = &exif;

@@ -19,7 +19,7 @@
    - 16bit 入力は 16bit のまま保持する。
    - **ICC**: `GetColorContexts` から取得（PNG の iCCP、TIFF のタグ 34675 へのフォールバックあり）。サイズ上限と `acsp` シグネチャを検証。
    - **EXIF**: JPEG は APP1 の `Exif\0\0` セグメント、PNG は `eXIf` チャンクを取得。TIFF は WIC のメタデータリーダーで IFD0・ExifIFD・GPS・Interop のタグを読み、EXIF APP1（TIFF 構造）を組み立て直す（`exif.cc`）。許可タグのホワイトリスト方式。
-   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得（Extended XMP セグメントは検出時に警告、ペイロードは保持しない）。PNG は `iTXt` の `XML:com.adobe.xmp`（非圧縮のみ、圧縮は警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
+   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得（Extended XMP セグメントは検出時に警告、ペイロードは保持しない）。PNG は `iTXt` の `XML:com.adobe.xmp`（非圧縮のみ、圧縮は警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
    - メタデータは `WICDecodeMetadataCacheOnDemand` で読み、壊れた EXIF / XMP があっても画素のデコードは成功させる。メタデータの警告は `warnings` として `main.cc` に返し、`note: <file>: ...` として出力・ログ記録する。
 4. **出力名の決定**
    - `temp_suffixes`（既定 `_DxO` / `_openWith`、ini で変更可）に一致する接尾辞を除去し、`元名 + suffix（既定 _jxl） + .jxl` を生成。`元名.ARW_DxO` のように元の拡張子が残る場合も除去。
@@ -66,7 +66,7 @@
 | 一時ファイル | GUID ベースのランダム名を `CREATE_NEW` で作成（予測可能な名前・既存ファイルの切り詰めを回避） |
 | パス検証 | `suffix` にパス区切りや不正なファイル名文字を許可しない |
 | サイズ上限 | 画素バッファ 2GiB（pljpegli 由来）、JPEG トランスコード入力 512MiB、ICC は 128 バイト以上・約 16MB 以下＋`acsp`検証＋色空間シグネチャとチャンネル数の一致を確認、XMP は 16 MiB 以下（読み込み・`xml ` ボックス共通、超過は警告スキップ）、EXIF 1 エントリ 60KB、Exif ボックスは 4 バイトオフセット＋TIFF ヘッダを検証、PNG eXIf 65KB 超はスキップ |
-| メタデータ形式 | PNG iTXt はキーワード・圧縮フラグ・圧縮方式・言語タグ・翻訳キーワード・本文を境界チェック付きで解析。TIFF タグ 700 は WIC の複数型とクラシック TIFF 直接解析（LE/BE）の両経路。BMP/GIF は EXIF/XMP を取得しない |
+| メタデータ形式 | PNG iTXt はキーワード・圧縮フラグ・圧縮方式・言語タグ・翻訳キーワード・本文を境界チェック付きで解析。TIFF タグ 700 は WIC の複数型とクラシック TIFF 直接解析（LE/BE、シーク読み出し）の両経路。BMP/GIF は EXIF/XMP を取得しない |
 | メタデータ読み込み | JPEG/PNG の EXIF スキャンはファイル先頭 64MB まで。WIC の PROPVARIANT は null・巨大配列をガード |
 | Orientation 読み取り | EXIF の IFD0 を境界チェック付きで走査（リトル／ビッグエンディアン対応、不正値は 1 にフォールバック） |
 | 例外安全 | `std::bad_alloc` やファイルシステム例外を捕捉してエラー報告 |

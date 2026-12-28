@@ -34,7 +34,14 @@ if(GIT_FOUND)
   endif()
 endif()
 
-set(PLJXL_VERSION "0.1.0" CACHE STRING "pljxl version")
+# The version below is the source of truth. build.ps1 -Version passes the
+# version via the PLJXL_VERSION_OVERRIDE environment variable, so changing the
+# default here takes effect even with an existing build directory and no
+# cached value can go stale.
+set(PLJXL_VERSION "0.1.0")
+if(DEFINED ENV{PLJXL_VERSION_OVERRIDE} AND NOT "$ENV{PLJXL_VERSION_OVERRIDE}" STREQUAL "")
+  set(PLJXL_VERSION "$ENV{PLJXL_VERSION_OVERRIDE}")
+endif()
 
 # Locate the static libraries produced by the libjxl build tree.
 function(pljxl_find_lib out)
