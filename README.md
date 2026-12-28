@@ -18,7 +18,7 @@ Google の [libjxl](https://github.com/libjxl/libjxl)（JPEG XL リファレン�
 - ICC プロファイルと EXIF（カメラ・レンズ・露出・撮影日時・GPS など）を保持。EXIF の Orientation は JPEG XL の orientation にも反映
 - XMP を JXL の `xml ` ボックスとして保持（TIFF タグ 700 / PNG iTXt / JPEG APP1 XMP、`--no-xmp` で無効化）
 - effort（1〜10）、progressive、スレッド数（自動／指定）に対応
-- コンソールで複数ファイルを処理するときは簡単な進捗バーを表示（`--no-progress` / `progress=false` で無効）
+- 進捗表示: ターミナルでは複数ファイル処理時に簡単な進捗バー、PhotoLab から起動された場合（コンソールなし）は小さな進捗ウィンドウを表示（`--no-progress` / `progress=false` で無効）
 - 静的リンクの x64 バイナリ（VC++ ランタイム不要）。`pljxl-<version>-windows-x64.zip` の 1 配布物
 
 ## ダウンロード

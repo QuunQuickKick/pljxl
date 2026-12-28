@@ -69,6 +69,7 @@ add_executable(pljxl WIN32
   src/exif.cc
   src/win_decode.cc
   src/encode.cc
+  src/progress_window.cc
 )
 
 target_compile_definitions(pljxl PRIVATE
@@ -97,6 +98,8 @@ target_link_libraries(pljxl PRIVATE
   ole32
   propsys
   shell32
+  user32
+  gdi32
 )
 
 # Also copy the exe next to the build output for convenience.

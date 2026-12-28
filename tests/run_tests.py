@@ -748,6 +748,20 @@ def main():
     check("\r" not in out.replace("\r\n", "\n") and "config:" not in out,
           f"--no-progress output should be plain: {out!r}")
 
+    # Detached (no console inherited) multi-file run: the progress-window path
+    # used when launched from PhotoLab must not block or break processing.
+    det = os.path.join(WORK, "detached")
+    os.makedirs(det)
+    p_det = subprocess.run(
+        [EXE, "-o", det, "--suffix", "_det", "--no-exif", "--no-icc",
+         "--no-xmp", os.path.join(DATA, "photo_srgb_8.tif"),
+         os.path.join(DATA, "photo_srgb_16.png")],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=0x00000008)  # DETACHED_PROCESS
+    check(p_det.returncode == 0 and
+          sorted(os.listdir(det)) == ["photo_srgb_16_det.jxl", "photo_srgb_8_det.jxl"],
+          f"detached multi-file run failed: rc={p_det.returncode} {os.listdir(det)}")
+
     rc, out, err = run([os.path.join(WORK, "does_not_exist.tif")])
     check(rc == 1 and "file not found" in err, f"missing file: rc={rc} err={err!r}")
 

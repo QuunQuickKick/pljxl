@@ -7,7 +7,9 @@
    - `CommandLineToArgvW` で引数を取得（PhotoLab は `"パス"` 形式で渡す）。
    - exe と同じフォルダの `pljxl.ini` を読み込み、CLI 引数で上書きする。
    - ログは `%LOCALAPPDATA%\pljxl\pljxl.log` に追記（2MB で `.old` にローテーション）。コンソールがない状態でエラーになった場合はメッセージボックスを表示。
-   - **進捗バー**（`Output` クラス）: stdout が実コンソール（`GetConsoleMode` 成功）で、入力が 2 件以上、`progress=true`、`--quiet` でないときに、`[####----]  50% ( 5/10)` 形式の 1 行を `\r` で上書き更新する（バー長は `GetConsoleScreenBufferInfo` の可視幅に合わせて 20 文字を上限に調整し、前回より短い文字列は空白で埋めて消す）。通常の出力（`Info` / `Error` / `Raw`）の直前と `Close()` 時にバー行を消去し、ログファイルには書かない。PhotoLab からの起動（コンソールなし）やリダイレクト時は無効。`--no-progress` / `progress=false` で無効化できる。
+   - **進捗表示**（`Output` クラスと `progress_window.cc`）: `progress=true` かつ `--quiet` でないとき、実行環境に応じて 2 通りを使い分ける。どちらもログファイルには書かず、`--no-progress` / `progress=false` で無効化できる。
+     - コンソールあり（`GetConsoleWindow() != nullptr`）: 入力が 2 件以上のとき、stdout が実コンソール（`GetConsoleMode` 成功）に限り `[####----]  50% ( 5/10)` 形式の 1 行を `\r` で上書き更新する（バー長は `GetConsoleScreenBufferInfo` の可視幅に合わせて 20 文字を上限に調整し、前回より短い文字列は空白で埋めて消す）。通常の出力（`Info` / `Error` / `Raw`）の直前と `Close()` 時にバー行を消去。`Output::Init` は stdout がリダイレクトされていても親コンソールへの `AttachConsole` を試み、コンソール起動かどうかの判定に使う。
+     - コンソールなし（PhotoLab 起動時など）: `pl::ProgressWindow`（`progress_window.h/.cc`）が専用 UI スレッドで小さな最前面ウィンドウ（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW`、タイトル `pljxl <version>`、クライアント 340×68）を作成し、GDI で進捗バーと `% ( done / total )` を描画する。1 ファイルのみのときは 80ms タイマーで不定形バーをアニメーション表示（`Processing...`）。`Start()` はウィンドウ作成完了まで最大 3 秒待ち、作成できなければ進捗表示なしで処理を続行する。処理完了時に `WM_CLOSE` で閉じて UI スレッドを join する。ユーザーがウィンドウを閉じた場合も処理は継続する。
 2. **入力判定と JPEG 可逆トランスコード（`main.cc`）**
    - ファイル先頭のマジックバイトで JPEG（`FF D8 FF`）を判定。
    - `jpeg_transcode` が `auto`/`on` で、`keep_exif`・`keep_icc`・`keep_xmp` がすべて true の場合、ファイル全体を読み込み（上限 512 MiB）`EncodeJxlFromJpeg()` を呼ぶ。false のフラグがあるときは `auto` は画素パスへフォールバックし、`on` はエラーにする。

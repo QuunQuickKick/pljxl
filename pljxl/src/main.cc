@@ -33,6 +33,7 @@
 #include "common.h"
 #include "encode.h"
 #include "exif.h"
+#include "progress_window.h"
 #include "win_decode.h"
 
 using Microsoft::WRL::ComPtr;
@@ -128,16 +129,19 @@ class Output {
     h_err_ = GetStdHandle(STD_ERROR_HANDLE);
     if (!IsUsableHandle(h_out_)) h_out_ = nullptr;
     if (!IsUsableHandle(h_err_)) h_err_ = nullptr;
-    if (!h_out_ && !h_err_) {
-      if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        h_out_ = CreateFileW(L"CONOUT$", GENERIC_WRITE,
-                             FILE_SHARE_WRITE | FILE_SHARE_READ, nullptr,
-                             OPEN_EXISTING, 0, nullptr);
-        if (h_out_ == INVALID_HANDLE_VALUE) h_out_ = nullptr;
-        h_err_ = h_out_;
-      }
+    // Attach to the parent console whenever possible (also when stdout is
+    // redirected) so we can tell a terminal launch from a GUI launch such as
+    // DxO PhotoLab. If no console exists, a progress window is used instead.
+    if (GetConsoleWindow() == nullptr) AttachConsole(ATTACH_PARENT_PROCESS);
+    if (!h_out_ && !h_err_ && GetConsoleWindow() != nullptr) {
+      h_out_ = CreateFileW(L"CONOUT$", GENERIC_WRITE,
+                           FILE_SHARE_WRITE | FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+      if (h_out_ == INVALID_HANDLE_VALUE) h_out_ = nullptr;
+      h_err_ = h_out_;
     }
     has_console_ = (h_out_ != nullptr || h_err_ != nullptr);
+    has_console_window_ = (GetConsoleWindow() != nullptr);
     DWORD out_mode = 0;
     h_out_is_console_ =
         h_out_ != nullptr && GetConsoleMode(h_out_, &out_mode) != 0;
@@ -145,6 +149,7 @@ class Output {
   }
 
   bool has_console() const { return has_console_; }
+  bool has_console_window() const { return has_console_window_; }
 
   // Simple file-level progress bar for 2 or more inputs on a real console.
   // Nothing is written to the log file and nothing is shown when stdout is
@@ -275,6 +280,7 @@ class Output {
   HANDLE h_out_ = nullptr;
   HANDLE h_err_ = nullptr;
   bool has_console_ = false;
+  bool has_console_window_ = false;
   bool h_out_is_console_ = false;
   int progress_total_ = 0;
   bool progress_visible_ = false;
@@ -1397,12 +1403,25 @@ int Run(int argc, wchar_t** argv) {
     out.Info(header);
   }
 
-  const bool show_progress = cfg.progress && !cfg.quiet && inputs.size() >= 2;
-  if (show_progress) out.BeginProgress((int)inputs.size());
+  // Progress display:
+  //  - console available: one-line bar for 2 or more inputs (see Output)
+  //  - no console (e.g. launched from PhotoLab): small topmost window, also
+  //    for a single input (animated indeterminate bar)
+  const bool show_console_progress =
+      cfg.progress && !cfg.quiet && out.has_console() && inputs.size() >= 2;
+  const bool show_window_progress =
+      cfg.progress && !cfg.quiet && !out.has_console_window();
+  pl::ProgressWindow progress_window;
+  if (show_window_progress) {
+    progress_window.Start(std::wstring(kToolName) + L" " + kVersionW,
+                          inputs.size());
+  }
+  if (show_console_progress) out.BeginProgress((int)inputs.size());
   std::vector<std::wstring> failures;
   int ok_count = 0;
   for (size_t idx = 0; idx < inputs.size(); ++idx) {
-    if (show_progress) out.UpdateProgress((int)idx);
+    if (show_console_progress) out.UpdateProgress((int)idx);
+    if (show_window_progress) progress_window.Update(idx);
     const auto& input = inputs[idx];
     std::wstring err;
     bool ok = false;
@@ -1421,7 +1440,8 @@ int Run(int argc, wchar_t** argv) {
       out.Error(msg);
     }
   }
-  if (show_progress) out.EndProgress();
+  if (show_console_progress) out.EndProgress();
+  if (show_window_progress) progress_window.Close();
 
   factory.Reset();
   CoUninitialize();
