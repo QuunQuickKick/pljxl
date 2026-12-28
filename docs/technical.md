@@ -7,6 +7,7 @@
    - `CommandLineToArgvW` で引数を取得（PhotoLab は `"パス"` 形式で渡す）。
    - exe と同じフォルダの `pljxl.ini` を読み込み、CLI 引数で上書きする。
    - ログは `%LOCALAPPDATA%\pljxl\pljxl.log` に追記（2MB で `.old` にローテーション）。コンソールがない状態でエラーになった場合はメッセージボックスを表示。
+   - **進捗バー**（`Output` クラス）: stdout が実コンソール（`GetConsoleMode` 成功）で、入力が 2 件以上、`progress=true`、`--quiet` でないときに、`[####----]  50% ( 5/10)` 形式の 1 行を `\r` で上書き更新する（バー長は `GetConsoleScreenBufferInfo` の可視幅に合わせて 20 文字を上限に調整し、前回より短い文字列は空白で埋めて消す）。通常の出力（`Info` / `Error` / `Raw`）の直前と `Close()` 時にバー行を消去し、ログファイルには書かない。PhotoLab からの起動（コンソールなし）やリダイレクト時は無効。`--no-progress` / `progress=false` で無効化できる。
 2. **入力判定と JPEG 可逆トランスコード（`main.cc`）**
    - ファイル先頭のマジックバイトで JPEG（`FF D8 FF`）を判定。
    - `jpeg_transcode` が `auto`/`on` で、`keep_exif`・`keep_icc`・`keep_xmp` がすべて true の場合、ファイル全体を読み込み（上限 512 MiB）`EncodeJxlFromJpeg()` を呼ぶ。false のフラグがあるときは `auto` は画素パスへフォールバックし、`on` はエラーにする。

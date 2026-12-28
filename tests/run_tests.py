@@ -648,7 +648,7 @@ def main():
         f.write(
             "quality=80\neffort=3\nprogressive=true\nthreads=1\nsuffix=_cfg\n"
             "outdir=cfgout\noverwrite=true\ndelete_temp=false\nkeep_exif=false\n"
-            "keep_xmp=false\nlog=false\n"
+            "keep_xmp=false\nlog=false\nprogress=false\n"
         )
     cfg_in = os.path.join(exetest, "IMG_0010_DxO.tif")
     shutil.copyfile(os.path.join(DATA, "IMG_0001_openWith.tif"), cfg_in)
@@ -732,6 +732,21 @@ def main():
     check(rc == 0, f"multi exit {rc} {err}")
     check(sorted(os.listdir(multi)) == ["photo_srgb.jxl", "photo_srgb_16.jxl", "photo_srgb_8.jxl"],
           f"multi outputs {os.listdir(multi)}")
+    check("\r" not in out.replace("\r\n", "\n"),
+          "redirected stdout must not contain progress bar characters")
+
+    # --no-progress is accepted and leaves redirected output unchanged.
+    multi_np = os.path.join(WORK, "multi_np")
+    os.makedirs(multi_np)
+    rc, out, err = run(["-o", multi_np, "--suffix", "_np", "--no-progress",
+                        "--no-exif", "--no-icc", "--no-xmp",
+                        os.path.join(DATA, "photo_srgb_8.tif"),
+                        os.path.join(DATA, "photo_srgb_16.png")])
+    check(rc == 0, f"--no-progress multi exit {rc} {err}")
+    check(sorted(os.listdir(multi_np)) == ["photo_srgb_16_np.jxl", "photo_srgb_8_np.jxl"],
+          f"--no-progress outputs {os.listdir(multi_np)}")
+    check("\r" not in out.replace("\r\n", "\n") and "config:" not in out,
+          f"--no-progress output should be plain: {out!r}")
 
     rc, out, err = run([os.path.join(WORK, "does_not_exist.tif")])
     check(rc == 1 and "file not found" in err, f"missing file: rc={rc} err={err!r}")
@@ -746,7 +761,8 @@ def main():
     check(rc == 2 and "unknown option" in err, f"removed jpegli option: rc={rc} err={err!r}")
 
     rc, out, err = run(["--help"])
-    check(rc == 0 and "--lossless" in out and "pljxl.exe" in out, "--help output")
+    check(rc == 0 and "--lossless" in out and "pljxl.exe" in out and
+          "--no-progress" in out, "--help output")
     rc, out, err = run(["--version"])
     check(rc == 0 and "pljxl" in out and "libjxl 0.13.0" in out, f"--version output: {out!r}")
     rc, out, err = run([])

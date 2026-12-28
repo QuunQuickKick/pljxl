@@ -69,6 +69,7 @@ struct Config {
   bool delete_temp = true;
   bool log = true;
   bool gui_errors = true;
+  bool progress = true;
   bool quiet = false;
   bool verbose = false;
 };
@@ -137,24 +138,49 @@ class Output {
       }
     }
     has_console_ = (h_out_ != nullptr || h_err_ != nullptr);
+    DWORD out_mode = 0;
+    h_out_is_console_ =
+        h_out_ != nullptr && GetConsoleMode(h_out_, &out_mode) != 0;
     if (want_log) OpenLog();
   }
 
   bool has_console() const { return has_console_; }
 
+  // Simple file-level progress bar for 2 or more inputs on a real console.
+  // Nothing is written to the log file and nothing is shown when stdout is
+  // redirected or the process has no console (e.g. launched from PhotoLab).
+  void BeginProgress(int total) {
+    if (!h_out_is_console_ || total < 2) return;
+    progress_total_ = total;
+    DrawProgress(0);
+  }
+  void UpdateProgress(int done) {
+    if (!h_out_is_console_ || progress_total_ < 2) return;
+    DrawProgress(done);
+  }
+  void EndProgress() {
+    if (progress_total_ <= 0) return;
+    EraseProgress();
+    progress_total_ = 0;
+  }
+
   void Info(const std::wstring& msg) {
+    EraseProgress();
     if (h_out_) WriteHandle(h_out_, msg + L"\r\n");
     WriteLog(L"INFO  " + msg);
   }
   void Error(const std::wstring& msg) {
+    EraseProgress();
     if (h_err_) WriteHandle(h_err_, L"error: " + msg + L"\r\n");
     WriteLog(L"ERROR " + msg);
   }
   void Raw(const std::wstring& msg) {
+    EraseProgress();
     if (h_out_) WriteHandle(h_out_, msg);
   }
 
   void Close() {
+    EraseProgress();
     if (log_) {
       fclose(log_);
       log_ = nullptr;
@@ -162,6 +188,56 @@ class Output {
   }
 
  private:
+  void EraseProgress() {
+    if (!progress_visible_ || !h_out_) return;
+    std::wstring blank(progress_last_len_, L' ');
+    WriteHandle(h_out_, L"\r" + blank + L"\r");
+    progress_visible_ = false;
+    progress_last_len_ = 0;
+  }
+
+  void DrawProgress(int done) {
+    if (!h_out_is_console_ || progress_total_ < 2) return;
+    if (done < 0) done = 0;
+    if (done > progress_total_) done = progress_total_;
+    int digits = 1;
+    for (int t = progress_total_; t >= 10; t /= 10) ++digits;
+    int width = 80;
+    CONSOLE_SCREEN_BUFFER_INFO csbi;
+    if (GetConsoleScreenBufferInfo(h_out_, &csbi)) {
+      int w = (int)(csbi.srWindow.Right - csbi.srWindow.Left) + 1;
+      if (w > 0) width = w;
+    }
+    // Fixed characters: brackets, spaces, percent, parentheses and slashes.
+    int bar = width - (11 + digits * 2);
+    if (bar > 20) bar = 20;
+    if (bar < 4) {
+      EraseProgress();
+      return;
+    }
+    int filled = (int)(((long long)done * bar) / progress_total_);
+    if (filled > bar) filled = bar;
+    int percent =
+        (int)(((long long)done * 100 + progress_total_ / 2) / progress_total_);
+    wchar_t tail[64];
+    swprintf(tail, 64, L" %3d%% (%*d/%d)", percent, digits, done, progress_total_);
+    std::wstring line;
+    line.reserve((size_t)bar + 40);
+    line += L'[';
+    line.append((size_t)filled, L'#');
+    line.append((size_t)(bar - filled), L'-');
+    line += L']';
+    line += tail;
+    std::wstring out = L"\r" + line;
+    if (progress_last_len_ > line.size()) {
+      out.append(progress_last_len_ - line.size(), L' ');
+    }
+    out += L'\r';
+    WriteHandle(h_out_, out);
+    progress_visible_ = true;
+    if (line.size() > progress_last_len_) progress_last_len_ = line.size();
+  }
+
   void OpenLog() {
     try {
       wchar_t local[MAX_PATH];
@@ -199,6 +275,10 @@ class Output {
   HANDLE h_out_ = nullptr;
   HANDLE h_err_ = nullptr;
   bool has_console_ = false;
+  bool h_out_is_console_ = false;
+  int progress_total_ = 0;
+  bool progress_visible_ = false;
+  size_t progress_last_len_ = 0;
   FILE* log_ = nullptr;
 };
 
@@ -345,6 +425,7 @@ void PrintHelp(Output* out) {
       L"      --quiet            Suppress per-file progress output\r\n"
       L"      --verbose          Print extra details\r\n"
       L"      --no-gui           Never show a message box on errors\r\n"
+      L"      --no-progress      Do not show the progress bar (shown for 2+ inputs in a console)\r\n"
       L"  -h, --help             Show this help\r\n"
       L"      --version          Show version information\r\n"
       L"\r\n"
@@ -559,6 +640,9 @@ bool LoadIni(const std::wstring& path, Config* cfg,
     } else if (key == L"gui_errors") {
       if (pl::ParseBool(value, &b)) cfg->gui_errors = b;
       else warnings->push_back(L"invalid boolean value for gui_errors: " + value);
+    } else if (key == L"progress") {
+      if (pl::ParseBool(value, &b)) cfg->progress = b;
+      else warnings->push_back(L"invalid boolean value for progress: " + value);
     } else if (key == L"suffix") {
       if (IsValidNameSuffix(value)) {
         cfg->suffix = value;
@@ -1014,6 +1098,7 @@ struct CliOverrides {
   bool quiet = false;
   bool verbose = false;
   bool no_gui = false;
+  bool no_progress = false;
 };
 
 int Run(int argc, wchar_t** argv) {
@@ -1169,6 +1254,8 @@ int Run(int argc, wchar_t** argv) {
       ov.verbose = true;
     } else if (a == L"--no-gui") {
       ov.no_gui = true;
+    } else if (a == L"--no-progress") {
+      ov.no_progress = true;
     } else {
       arg_errors.push_back(L"unknown option: " + a);
     }
@@ -1219,6 +1306,7 @@ int Run(int argc, wchar_t** argv) {
   if (ov.quiet) cfg.quiet = true;
   if (ov.verbose) cfg.verbose = true;
   if (ov.no_gui) cfg.gui_errors = false;
+  if (ov.no_progress) cfg.progress = false;
 
   Output out;
   out.Init(cfg.log);
@@ -1309,9 +1397,13 @@ int Run(int argc, wchar_t** argv) {
     out.Info(header);
   }
 
+  const bool show_progress = cfg.progress && !cfg.quiet && inputs.size() >= 2;
+  if (show_progress) out.BeginProgress((int)inputs.size());
   std::vector<std::wstring> failures;
   int ok_count = 0;
-  for (const auto& input : inputs) {
+  for (size_t idx = 0; idx < inputs.size(); ++idx) {
+    if (show_progress) out.UpdateProgress((int)idx);
+    const auto& input = inputs[idx];
     std::wstring err;
     bool ok = false;
     try {
@@ -1329,6 +1421,7 @@ int Run(int argc, wchar_t** argv) {
       out.Error(msg);
     }
   }
+  if (show_progress) out.EndProgress();
 
   factory.Reset();
   CoUninitialize();
