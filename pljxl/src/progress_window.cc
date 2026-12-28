@@ -6,7 +6,6 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
 #include <cwchar>
 #include <mutex>
 #include <thread>
@@ -32,6 +31,7 @@ struct ProgressWindow::Impl {
   size_t done = 0;
   size_t phase = 0;  // UI thread only
   bool ready = false;
+  bool closing = false;
 
   static ATOM EnsureClass() {
     static ATOM atom = []() -> ATOM {
@@ -116,16 +116,38 @@ struct ProgressWindow::Impl {
     HWND created = CreateWindowExW(
         ex_style, kWindowClass, title.c_str(), style, x, y, w, h, nullptr,
         nullptr, GetModuleHandleW(nullptr), this);
+    if (!created) {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        hwnd = nullptr;
+        ready = true;
+      }
+      cv.notify_all();
+      return;
+    }
+    bool should_close = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      should_close = closing;
+    }
+    if (!should_close) {
+      // Show before signaling readiness so even a fast single-file run
+      // briefly displays the window before the caller can close it.
+      ShowWindow(created, SW_SHOWNOACTIVATE);
+      UpdateWindow(created);
+      if (total <= 1) SetTimer(created, kTimerId, kTimerMs, nullptr);
+    }
     {
       std::lock_guard<std::mutex> lock(mutex);
       hwnd = created;
       ready = true;
+      should_close = should_close || closing;
     }
     cv.notify_all();
-    if (!created) return;
-    ShowWindow(created, SW_SHOWNOACTIVATE);
-    UpdateWindow(created);
-    if (total <= 1) SetTimer(created, kTimerId, kTimerMs, nullptr);
+    if (should_close) {
+      DestroyWindow(created);
+      return;
+    }
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
       TranslateMessage(&msg);
@@ -217,35 +239,36 @@ bool ProgressWindow::Start(const std::wstring& title, size_t total) {
     impl_->done = 0;
     impl_->phase = 0;
     impl_->ready = false;
+    impl_->closing = false;
     impl_->hwnd = nullptr;
   }
   Impl* impl = impl_;
-  impl->thread = std::thread([impl, title]() { impl->Run(title); });
+  try {
+    impl->thread = std::thread([impl, title]() { impl->Run(title); });
+  } catch (...) {
+    return false;
+  }
   std::unique_lock<std::mutex> lock(impl->mutex);
-  impl->cv.wait_for(lock, std::chrono::seconds(3),
-                    [impl]() { return impl->ready; });
+  const bool signaled = impl->cv.wait_for(
+      lock, std::chrono::seconds(3), [impl]() { return impl->ready; });
+  if (!signaled) impl->closing = true;
   return impl->hwnd != nullptr;
 }
 
 void ProgressWindow::Update(size_t done) {
   if (!impl_) return;
-  HWND hwnd = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->done = done;
-    hwnd = impl_->hwnd;
-  }
-  if (hwnd) PostMessageW(hwnd, kMsgUpdate, 0, 0);
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->done = done;
+  if (impl_->hwnd) PostMessageW(impl_->hwnd, kMsgUpdate, 0, 0);
 }
 
 void ProgressWindow::Close() {
   if (!impl_ || !impl_->thread.joinable()) return;
-  HWND hwnd = nullptr;
   {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    hwnd = impl_->hwnd;
+    impl_->closing = true;
+    if (impl_->hwnd) PostMessageW(impl_->hwnd, WM_CLOSE, 0, 0);
   }
-  if (hwnd) PostMessageW(hwnd, WM_CLOSE, 0, 0);
   impl_->thread.join();
 }
 

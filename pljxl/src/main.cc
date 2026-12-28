@@ -84,6 +84,12 @@ bool IsUsableHandle(HANDLE h) {
          GetFileType(h) != FILE_TYPE_UNKNOWN;
 }
 
+bool IsRedirectedHandle(HANDLE h) {
+  if (!h) return false;
+  const DWORD type = GetFileType(h);
+  return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
+}
+
 void WriteHandle(HANDLE h, const std::wstring& s) {
   if (!h || s.empty()) return;
   DWORD mode = 0;
@@ -141,19 +147,26 @@ class Output {
       h_err_ = h_out_;
     }
     has_console_ = (h_out_ != nullptr || h_err_ != nullptr);
-    has_console_window_ = (GetConsoleWindow() != nullptr);
+    has_redirected_stdio_ =
+        IsRedirectedHandle(h_out_) || IsRedirectedHandle(h_err_);
     DWORD out_mode = 0;
+    DWORD err_mode = 0;
     h_out_is_console_ =
         h_out_ != nullptr && GetConsoleMode(h_out_, &out_mode) != 0;
+    const bool err_is_console =
+        h_err_ != nullptr && GetConsoleMode(h_err_, &err_mode) != 0;
+    is_console_attached_ = (GetConsoleWindow() != nullptr) ||
+                           h_out_is_console_ || err_is_console;
     if (want_log) OpenLog();
   }
 
   bool has_console() const { return has_console_; }
-  bool has_console_window() const { return has_console_window_; }
+  bool is_console_attached() const { return is_console_attached_; }
+  bool has_redirected_stdio() const { return has_redirected_stdio_; }
 
   // Simple file-level progress bar for 2 or more inputs on a real console.
   // Nothing is written to the log file and nothing is shown when stdout is
-  // redirected or the process has no console (e.g. launched from PhotoLab).
+  // redirected or the process has no console (a progress window is used then).
   void BeginProgress(int total) {
     if (!h_out_is_console_ || total < 2) return;
     progress_total_ = total;
@@ -280,7 +293,8 @@ class Output {
   HANDLE h_out_ = nullptr;
   HANDLE h_err_ = nullptr;
   bool has_console_ = false;
-  bool has_console_window_ = false;
+  bool is_console_attached_ = false;
+  bool has_redirected_stdio_ = false;
   bool h_out_is_console_ = false;
   int progress_total_ = 0;
   bool progress_visible_ = false;
@@ -1449,12 +1463,15 @@ int Run(int argc, wchar_t** argv) {
 
   // Progress display:
   //  - console available: one-line bar for 2 or more inputs (see Output)
-  //  - no console (e.g. launched from PhotoLab): small topmost window, also
-  //    for a single input (animated indeterminate bar)
+  //  - no console and stdout/stderr not redirected to pipes/files (e.g.
+  //    launched from PhotoLab): small topmost window, also for a single
+  //    input (animated bar). Redirected runs (pipes, files, CI) never
+  //    create the window.
   const bool show_console_progress =
       cfg.progress && !cfg.quiet && out.has_console() && inputs.size() >= 2;
-  const bool show_window_progress =
-      cfg.progress && !cfg.quiet && !out.has_console_window();
+  const bool show_window_progress = cfg.progress && !cfg.quiet &&
+                                    !out.is_console_attached() &&
+                                    !out.has_redirected_stdio();
   pl::ProgressWindow progress_window;
   if (show_window_progress) {
     progress_window.Start(std::wstring(kToolName) + L" " + kVersionW,
@@ -1465,7 +1482,6 @@ int Run(int argc, wchar_t** argv) {
   int ok_count = 0;
   for (size_t idx = 0; idx < inputs.size(); ++idx) {
     if (show_console_progress) out.UpdateProgress((int)idx);
-    if (show_window_progress) progress_window.Update(idx);
     const auto& input = inputs[idx];
     std::wstring err;
     bool ok = false;
@@ -1483,6 +1499,7 @@ int Run(int argc, wchar_t** argv) {
       failures.push_back(msg);
       out.Error(msg);
     }
+    if (show_window_progress) progress_window.Update(idx + 1);
   }
   if (show_console_progress) out.EndProgress();
   if (show_window_progress) progress_window.Close();

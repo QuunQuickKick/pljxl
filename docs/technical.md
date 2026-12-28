@@ -3,13 +3,13 @@
 ## `pljxl.exe` の処理フロー
 
 1. **起動・設定**
-   - GUI サブシステムの exe（`wWinMain`）。PhotoLab から起動してもコンソールウィンドウを出さない。ターミナルやリダイレクトから起動された場合は親のコンソール／標準出力へ進捗を書き出す。
+   - GUI サブシステムの exe（`wWinMain`）。PhotoLab から起動してもコンソールウィンドウを出さない。ターミナルから起動された場合は親のコンソールへ進捗を書き出し、リダイレクト時は進捗を表示しない。コンソールがなく、標準出力・標準エラーがパイプやファイルへリダイレクトされていない場合だけ進捗ウィンドウを表示する。
    - `CommandLineToArgvW` で引数を取得（PhotoLab は `"パス"` 形式で渡す）。
    - exe と同じフォルダの `pljxl.ini` を読み込み、CLI 引数で上書きする。
    - ログは `%LOCALAPPDATA%\pljxl\pljxl.log` に追記（2MB で `.old` にローテーション）。コンソールがない状態でエラーになった場合はメッセージボックスを表示。
    - **進捗表示**（`Output` クラスと `progress_window.cc`）: `progress=true` かつ `--quiet` でないとき、実行環境に応じて 2 通りを使い分ける。どちらもログファイルには書かず、`--no-progress` / `progress=false` で無効化できる。
      - コンソールあり（`GetConsoleWindow() != nullptr`）: 入力が 2 件以上のとき、stdout が実コンソール（`GetConsoleMode` 成功）に限り `[####----]  50% ( 5/10)` 形式の 1 行を `\r` で上書き更新する（バー長は `GetConsoleScreenBufferInfo` の可視幅に合わせて 20 文字を上限に調整し、前回より短い文字列は空白で埋めて消す）。通常の出力（`Info` / `Error` / `Raw`）の直前と `Close()` 時にバー行を消去。`Output::Init` は stdout がリダイレクトされていても親コンソールへの `AttachConsole` を試み、コンソール起動かどうかの判定に使う。
-     - コンソールなし（PhotoLab 起動時など）: `pl::ProgressWindow`（`progress_window.h/.cc`）が専用 UI スレッドで小さな最前面ウィンドウ（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW`、タイトル `pljxl <version>`、クライアント 340×68）を作成し、GDI で進捗バーと `% ( done / total )` を描画する。1 ファイルのみのときは 80ms タイマーで不定形バーをアニメーション表示（`Processing...`）。`Start()` はウィンドウ作成完了まで最大 3 秒待ち、作成できなければ進捗表示なしで処理を続行する。処理完了時に `WM_CLOSE` で閉じて UI スレッドを join する。ユーザーがウィンドウを閉じた場合も処理は継続する。
+     - コンソールがなく、標準出力・標準エラーがパイプやファイルへリダイレクトされていない場合（`GetFileType` が `FILE_TYPE_PIPE` / `FILE_TYPE_DISK` でない。PhotoLab 起動時など）: `pl::ProgressWindow`（`progress_window.h/.cc`）が専用 UI スレッドで小さな最前面ウィンドウ（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW`、タイトル `pljxl <version>`、クライアント 340×68）を作成し、GDI で進捗バーと `% ( done / total )` を描画する。1 ファイルのみのときは 80ms タイマーで不定形バーをアニメーション表示（`Processing...`）。`Start()` はウィンドウの作成・表示完了まで最大 3 秒待ち、スレッド作成・ウィンドウ作成に失敗した場合は進捗表示なしで処理を続行する。進捗は 1 ファイル処理するごとに `Update(done)` で更新し、処理完了時に `WM_CLOSE` で閉じて UI スレッドを join する。ユーザーがウィンドウを閉じた場合も処理は継続する。
 2. **入力判定と JPEG 可逆トランスコード（`main.cc`）**
    - ファイル先頭のマジックバイトで JPEG（`FF D8 FF`）を判定。
    - `jpeg_transcode` が `auto`/`on` で、`keep_exif`・`keep_icc`・`keep_xmp` がすべて true の場合、ファイル全体を読み込み（上限 512 MiB）`EncodeJxlFromJpeg()` を呼ぶ。false のフラグがあるときは `auto` は画素パスへフォールバックし、`on` はエラーにする。
@@ -53,7 +53,7 @@
    - **JPEG トランスコード**（`EncodeJxlFromJpeg`）: `JxlEncoderUseContainer(TRUE)`、`JxlEncoderStoreJPEGMetadata(TRUE)`、`JxlEncoderAddJPEGFrame()`、`JxlEncoderCloseInput()` → `ProcessOutput()`。EXIF / XMP / ICC などのメタデータは libjxl が JPEG から引き継ぐ（`keep_exif`・`keep_icc`・`keep_xmp` がすべて true であることが前提）。`effort` のみ設定。
 6. **書き込みと後片付け（`ProcessFile`）**
    - 出力先フォルダが無ければ作成。GUID ベースのランダムな一時名を `CREATE_NEW` で作成し、書き込み・`FlushFileBuffers` 後に `MoveFileExW` で本番ファイルへ移動（原子的置き換え）。
-   - `MoveFileExW` がアクセス拒否／共有違反／ロック違反で失敗した場合は 60ms 間隔で最大 4 回リトライする（ウイルス対策・インデクサ・同期クライアント等の一時ロック対策）。
+   - `MoveFileExW` がアクセス拒否／共有違反／ロック違反で失敗した場合は 60ms 間隔で最大 4 回試行する（最大約 180ms。ウイルス対策・インデクサ・同期クライアント等の一時ロック対策）。
    - `overwrite=false` の場合は置換なしで移動し、`ERROR_ALREADY_EXISTS`（および既存ファイルがロックされていて置換できない場合）は `-1`, `-2` … とリトライ。10000 個尽きたらエラー。
    - `overwrite=true` でも、移動先の既存ファイルが他プロセスに開かれている・読み取り専用などで置き換えられない場合（対象ファイルが存在し、エラーがアクセス拒否／共有違反／ロック違反）は `WriteResult::kBusy` を返し、`ProcessFile` が `-1`, `-2` … の別名で保存して `note: <既存名> could not be replaced ...; saved as <別名>` を出力する。既存ファイルは変更しない。
    - 入力が中間ファイル（`temp_suffixes` 一致）で `delete_temp=true`、かつ入出力が同一ファイルでない場合に限り、書き込み成功後に元ファイルを削除。

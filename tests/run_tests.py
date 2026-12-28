@@ -457,8 +457,40 @@ def main():
                   "locked existing output must be left untouched")
             check("->_lk-1.jxl" in out or "_lk-1.jxl" in out,
                   f"progress should show the fallback name: {out!r}")
+            # A second run while the original is still locked must not
+            # overwrite -1; it moves on to -2.
+            rc, out2, err2 = run(["-o", lock_dir, "--suffix", "_lk", src])
+            check(rc == 0, f"second locked fallback: rc={rc} err={err2!r}")
+            alt2 = os.path.join(lock_dir, "photo_srgb_8_lk-2.jxl")
+            check(os.path.exists(alt2) and os.path.exists(alt),
+                  f"second locked fallback should write -2: {os.listdir(lock_dir)}")
+            check("->_lk-2.jxl" in out2 or "_lk-2.jxl" in out2,
+                  f"second note should show -2: {out2!r}")
         finally:
             k32.CloseHandle(lock)
+
+    # A read-only existing output also falls back to a unique name and is
+    # left untouched.
+    ro_dir = os.path.join(WORK, "readonly")
+    os.makedirs(ro_dir)
+    rc, _, err = run(["-o", ro_dir, "--suffix", "_ro", src])
+    check(rc == 0, f"readonly setup: rc={rc} {err}")
+    ro_base = os.path.join(ro_dir, "photo_srgb_8_ro.jxl")
+    check(os.path.exists(ro_base), "readonly setup output missing")
+    if os.path.exists(ro_base):
+        before = read_bytes(ro_base)
+        os.chmod(ro_base, 0o444)
+        try:
+            rc, out, err = run(["-o", ro_dir, "--suffix", "_ro", src])
+            check(rc == 0, f"readonly overwrite fallback: rc={rc} err={err!r}")
+            check(os.path.exists(os.path.join(ro_dir, "photo_srgb_8_ro-1.jxl")),
+                  f"readonly fallback should write -1: {os.listdir(ro_dir)}")
+            check(read_bytes(ro_base) == before,
+                  "readonly existing output must be left untouched")
+            check("could not be replaced" in out,
+                  f"readonly note missing: {out!r}")
+        finally:
+            os.chmod(ro_base, 0o666)
 
     # --- Options ------------------------------------------------------------
     opt = os.path.join(WORK, "opt")
@@ -790,7 +822,7 @@ def main():
         [EXE, "-o", det, "--suffix", "_det", "--no-exif", "--no-icc",
          "--no-xmp", os.path.join(DATA, "photo_srgb_8.tif"),
          os.path.join(DATA, "photo_srgb_16.png")],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         creationflags=0x00000008)  # DETACHED_PROCESS
     check(p_det.returncode == 0 and
           sorted(os.listdir(det)) == ["photo_srgb_16_det.jxl", "photo_srgb_8_det.jxl"],
