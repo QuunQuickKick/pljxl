@@ -21,9 +21,6 @@ python -m venv .venv
 # サブモジュール初期化〜ビルド〜dist 作成〜テストまで自動
 .\build.ps1
 
-# バージョンを指定してビルド（0.1.0 / v0.1.0 のどちらでも可）
-.\build.ps1 -Version 0.1.0
-
 # クリーンビルド
 .\build.ps1 -Clean
 
@@ -31,29 +28,32 @@ python -m venv .venv
 .\build.ps1 -SkipTests
 ```
 
+バージョンはリポジトリ直下の `VERSION` から読み込まれます。`-Version` のような上書き引数はありません。バージョン更新は `tools\release.ps1` で行います。
+
 ### `build.ps1` の引数
 
 | 引数 | 説明 |
 |---|---|
-| `-Version <ver>` | `pljxl.exe` のバージョンを上書き（既定は `pljxl\CMakeLists.txt` の `PLJXL_VERSION` = `0.1.0`）。先頭の `v` は除去され、SemVer 形式を検証 |
 | `-Clean` | `build\`、`dist\` を削除してからビルド |
 | `-SkipTests` | Python テストを実行しない |
 
 ### `build.ps1` が行うこと
 
-1. ルートの `libjxl` サブモジュール（未初期化なら）と、その中で必要なサブモジュール（`third_party/highway` / `third_party/brotli` / `third_party/skcms`）を `--depth 1` で初期化（`lcms` / `sjpeg` / `libpng` / `zlib` / `libjpeg-turbo` / `googletest` / `testdata` は未使用のため省略）。
-2. libjxl を `build\libjxl` で CMake + Ninja 構成し、静的ライブラリ `jxl` / `jxl_cms` / `jxl_threads` をビルド。
+1. `VERSION` を読み込んで SemVer を検証し、`tools\check-version.ps1` で `VERSION`・`README.md`・`docs\build.md` のバージョン表記の一致を確認（失敗時はビルドしない）。
+2. ルートの `libjxl` サブモジュール（未初期化なら）と、その中で必要なサブモジュール（`third_party/highway` / `third_party/brotli` / `third_party/skcms`）を `--depth 1` で初期化（`lcms` / `sjpeg` / `libpng` / `zlib` / `libjpeg-turbo` / `googletest` / `testdata` は未使用のため省略）。
+3. libjxl を `build\libjxl` で CMake + Ninja 構成し、静的ライブラリ `jxl` / `jxl_cms` / `jxl_threads` をビルド。
    - `BUILD_SHARED_LIBS=OFF`、`JPEGXL_STATIC=ON`（`/MT` の静的実行ファイル）、`BUILD_TESTING=OFF`
    - `JPEGXL_ENABLE_TOOLS/DEVTOOLS/BENCHMARK/EXAMPLES/DOXYGEN/MANPAGES/JNI/OPENEXR/SJPEG/VIEWERS/PLUGINS/TCMALLOC/COVERAGE/FUZZERS=OFF`
    - `JPEGXL_ENABLE_SKCMS=ON`（skcms を使用）、`JPEGXL_ENABLE_TRANSCODE_JPEG=ON`（JPEG 可逆トランスコード）、`JPEGXL_ENABLE_BOXES=ON`（Exif ボックス）
    - ビルドターゲットは `jxl` / `jxl_threads` / `jxl_cms` のみ（tools や cjxl/djxl はビルドしない）
-3. `pljxl\` の `pljxl.exe` とテスト用の `jxlprobe.exe` を `build\pljxl` でビルド（libjxl の静的ライブラリ、Highway、Brotli、WIC をリンク）。`-Version` 指定時は環境変数 `PLJXL_VERSION_OVERRIDE` でバージョンを渡す（既定値は `pljxl\CMakeLists.txt` の `PLJXL_VERSION`。CMake のキャッシュに古いバージョンが残らない）。
+4. `pljxl\` の `pljxl.exe` とテスト用の `jxlprobe.exe` を `build\pljxl` でビルド（libjxl の静的ライブラリ、Highway、Brotli、WIC をリンク）。`pljxl\CMakeLists.txt` は `VERSION` を直接読み込むため、CMake のキャッシュや環境変数に古いバージョンが残ることはない。
    - `jxlprobe.exe` はテスト専用の補助ツール（出力 `.jxl` の元 ICC / Exif ボックス / 基本情報を libjxl デコーダ API で検査する）。配布物には含めない。
-4. 配布用フォルダ `dist\` を作成する。
+5. 配布用フォルダ `dist\` を作成する。
    - `pljxl.exe`・`pljxl.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jxl-LICENSE` / `jxl-PATENTS` / `LICENSE.highway` / `LICENSE.brotli` / `LICENSE.skcms` の 5 ファイル）
    - `build\jxl-version.txt`（`<libjxl-version>-<short-commit>` 形式、CI の zip 名用）をサブモジュールの上流コミットと `libjxl\lib\CMakeLists.txt` のバージョンから生成する。
+   - パッケージ後に `dist\pljxl.exe --version` を実行し、出力が `pljxl <VERSION> ` で始まることを検証する（不一致ならビルド失敗）。
 
-- 2〜3 の CMake 構成では `pljxl\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で注入し、MSVC の `/d1trimfile:<リポジトリルート>` を全コンパイル（highway / brotli / libjxl / pljxl）に適用します。これにより `__FILE__` にビルド環境の絶対パスが残りません（リポジトリには特定のユーザー名やパスをハードコードしません）。
+- 3〜4 の CMake 構成では `pljxl\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で注入し、MSVC の `/d1trimfile:<リポジトリルート>` を全コンパイル（highway / brotli / libjxl / pljxl）に適用します。これにより `__FILE__` にビルド環境の絶対パスが残りません（リポジトリには特定のユーザー名やパスをハードコードしません）。
 - 新しい CMake（4 系以降）では、古い `cmake_minimum_required` を持つ third_party がエラーになるため、全構成に `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` を渡しています（古い CMake では無視されます）。
 - ビルドログは `build\*.log` に出力されます（Git 管理外）。
 
@@ -75,7 +75,7 @@ python -m venv .venv
 - `tests\make_testdata.py` は合成画像（1800×1200、sRGB ICC、GPS を含む EXIF、合成の広色域 ICC プロファイル「Test Wide Gamut RGB」）を生成します。DxO のサンプル写真など外部の素材には依存しません。
 - 生成される `tests\data\` と `tests\work\` は Git 管理外です（`.gitignore` 済み）。
 - テストは `imagecodecs`（libjxl ベース）で出力 `.jxl` をデコードして検証し、`jxlprobe.exe`（libjxl デコーダ API）で元 ICC プロファイル・Exif ボックス・codestream ヘッダを検証します。
-- テスト内容: 16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG（可逆トランスコードのビット完全再構成を含む）、BMP / GIF（画素のみの入力）、グレースケール 16bit、広色域 ICC（ロスレスでバイト完全一致）、ロスレス（`--lossless` / `-q 100` / `-d 0` / progressive lossless）のビット完全一致、16bit 精度が 8bit より優れること、EXIF 保持（GPS 含む）と Orientation の codestream 反映、XMP 保持（TIFF タグ 700・ビッグエンディアン TIFF・PNG 非圧縮 iTXt・JPEG APP1 標準 XMP・`xml ` ボックスのバイト一致）、XMP のみの画像でのコンテナ生成、圧縮 iTXt / Extended XMP / 70KB XMP の警告・スキップ／全量保持、`--no-xmp` と ini `keep_xmp=false`、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、パス別名での自己上書き防止、`jpeg_transcode` の auto/on/off と CMYK JPEG のフォールバック、メタデータ除去フラグとトランスコードの関係、`--no-exif` / `--no-icc` / `--no-xmp`、effort / threads / progressive オプション、CLI 優先順位、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、ログ出力。
+- テスト内容: `--version` 出力と `VERSION` の一致、16bit/8bit TIFF（無圧縮・LZW・Deflate/ZIP・PackBits）、16bit/8bit PNG、RGBA PNG、JPEG（可逆トランスコードのビット完全再構成を含む）、BMP / GIF（画素のみの入力）、グレースケール 16bit、広色域 ICC（ロスレスでバイト完全一致）、ロスレス（`--lossless` / `-q 100` / `-d 0` / progressive lossless）のビット完全一致、16bit 精度が 8bit より優れること、EXIF 保持（GPS 含む）と Orientation の codestream 反映、XMP 保持（TIFF タグ 700・ビッグエンディアン TIFF・PNG 非圧縮 iTXt・JPEG APP1 標準 XMP・`xml ` ボックスのバイト一致）、XMP のみの画像でのコンテナ生成、圧縮 iTXt / Extended XMP / 70KB XMP の警告・スキップ／全量保持、`--no-xmp` と ini `keep_xmp=false`、`_DxO` / `_openWith` / 任意接尾辞（ini の `temp_suffixes`・CLI の `--temp-suffix`）の命名・削除・`--keep-temp`、上書き/連番、`--no-overwrite`、パス別名での自己上書き防止、`jpeg_transcode` の auto/on/off と CMYK JPEG のフォールバック、メタデータ除去フラグとトランスコードの関係、`--no-exif` / `--no-icc` / `--no-xmp`、effort / threads / progressive オプション、CLI 優先順位、ini 読み込みと CLI 上書き、複数ファイル、エラー処理、Unicode パス、壊れた EXIF ポインタ・巨大 eXIf を持つ画像の耐性、ログ出力。
 
 ## ディレクトリ構成
 
@@ -84,11 +84,15 @@ pljxl\
 ├─ .gitignore
 ├─ .gitmodules                  libjxl（git サブモジュール、v0.13.0 固定）
 ├─ .github\workflows\build.yml  GitHub Actions（ビルド・テスト・タグリリース）
+├─ VERSION                      バージョンの単一情報源（SemVer 1 行）
 ├─ LICENSE                      本プロジェクトのライセンス（BSD-3-Clause）
 ├─ THIRD_PARTY_NOTICES.md       依存ライブラリのライセンス一覧
 ├─ README.md                    入口ドキュメント
 ├─ build.ps1                    ビルドスクリプト
 ├─ docs\                        詳細ドキュメント（usage / configuration / build / technical）
+├─ tools\
+│  ├─ check-version.ps1         VERSION・README・docs の整合チェック
+│  └─ release.ps1               バージョン更新・テスト・コミット・タグ作成
 ├─ libjxl\                      libjxl/libjxl（git サブモジュール、v0.13.0）
 ├─ pljxl\                       pljxl のソース
 │  ├─ CMakeLists.txt
@@ -113,37 +117,67 @@ pljxl\
 - **build ジョブ（`windows-latest`）**
   1. チェックアウト（サブモジュールは取得せず、`build.ps1` に取得させる）
   2. Python 3.13 のセットアップと `.venv` へのテスト依存インストール
-  3. タグビルド時は `v` を除いたバージョンを取得し、`pljxl\CMakeLists.txt` の `PLJXL_VERSION` と一致するか検証
-  4. `.\build.ps1 -Version <ver>`（タグ以外は既定値）でビルド＋テスト
-  5. `dist\*` を `pljxl-<version>-windows-x64.zip` に圧縮し、artifact `release-zips` として保存
+  3. `VERSION` を読んで SemVer を検証。タグビルド時はタグ名 `v<version>` と `VERSION` が一致するか検証（不一致なら失敗）
+  4. `.\build.ps1`（引数なし）でビルド＋テスト（`build.ps1` が `tools\check-version.ps1` と `dist\pljxl.exe --version` の一致も検証）
+  5. `dist\*` を `pljxl-<version>-windows-x64.zip`（タグ以外は `pljxl-dev-windows-x64.zip`）に圧縮し、artifact `release-zips` として保存
 - **release ジョブ（`v*` タグのみ、`ubuntu-latest`、`contents: write`）**
   - artifact をダウンロードし、`gh release create` で GitHub Release を作成（`--generate-notes`）して zip を添付。タグに `-` が含まれる場合（例: `v0.2.0-beta.1`）は Pre-release として作成
 
-### タグリリース運用
+### バージョン管理とリリース
+
+- バージョンの正はリポジトリ直下の `VERSION`（1 行の SemVer）。`pljxl\CMakeLists.txt` は `VERSION` を直接読み込んでコンパイル定義に埋め込みます。
+- **バージョン更新は、明示的な指示があったときだけ実行します。** 機能追加・修正・レビュー対応などに合わせて自動的にバージョンを上げたり、タグを作成したりしません。
+- バージョン更新は `tools\release.ps1` で行います。`VERSION` やドキュメントのバージョン表記を手で書き換えないでください。
 
 ```powershell
-# 1. バージョンを更新してコミット（初回は 0.1.0 で設定済み）
-#    pljxl\CMakeLists.txt の PLJXL_VERSION を更新
-git add -A
-git commit -m "Release v0.1.0"
+# 例: 修正のみ -> patch、機能追加 -> minor、破壊的変更 -> major
+.\tools\release.ps1 -Bump patch
 
-# 2. 注釈付きタグを作成して push
-git tag -a v0.1.0 -m "pljxl v0.1.0"
-git push origin main
-git push origin v0.1.0
+# プレリリースなど任意のバージョンを指定する場合（現在より大きい SemVer）
+.\tools\release.ps1 -Version 0.3.0-beta.1
+
+# ローカルでコミット・タグ作成後、origin へ push して GitHub Actions のリリースを起動
+.\tools\release.ps1 -Bump minor -Push
 ```
 
-- タグを push すると CI がビルド・テスト・zip 作成を行い、Releases に `v0.1.0` と `pljxl-0.1.0-windows-x64.zip` が作成されます。
+`release.ps1` の動作:
+
+1. `main` ブランチ・作業ツリーがクリーンであることを確認（`-Push` 時は `origin` の存在も最初に確認）。`-Bump` は現在の `VERSION` がプレリリースでない場合のみ使用可能
+2. 新しいバージョンを計算し、`VERSION`・`README.md` の `**バージョン: X**`・`docs\build.md` の `現在のバージョン: **X**` を更新（各 1 箇所に一致しない場合は失敗）
+3. `tools\check-version.ps1` と `.\build.ps1`（全テスト付き）を実行。失敗時は 3 ファイルの変更を元に戻して終了
+4. `VERSION`・`README.md`・`docs\build.md` のみをコミット（メッセージ `Release v<version>`）し、注釈付きタグ `v<version>` を作成
+5. `tools\check-version.ps1 -Tag v<version> -RequireHeadTag` でタグと HEAD の一致を確認
+6. `-Push` なし: ローカルで完了（push 用コマンドを表示）。`-Push` あり: `main` とタグを `origin` へ push
+
+- タグを push すると GitHub Actions がビルド・テスト・zip 作成を行い、Releases に `v<version>` と `pljxl-<version>-windows-x64.zip` が作成されます。タグに `-` が含まれる場合（例: `v0.3.0-beta.1`）は Pre-release になります。
+- 未公開のリポジトリ（`origin` なし）では `-Push` はエラーになります。公開指示があるまでは `-Push` を付けずにローカルで版を更新し、公開時に push します。
 - zip の中身: `pljxl.exe` / `pljxl.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 5 ファイル。
-- タグ名と `PLJXL_VERSION` が一致しない場合はビルドジョブが失敗します。
+- タグ名と `VERSION` が一致しない場合、CI のビルドジョブが失敗しリリースされません。
+
+バージョン整合チェック（`tools\check-version.ps1`）:
+
+- 引数なし: `VERSION` の SemVer 検証と、`README.md`・`docs\build.md` のバージョン表記の一致を確認
+- `-Tag v<version>`: タグ名が `v` + `VERSION` と一致することを追加確認
+- `-Tag v<version> -RequireHeadTag`: `HEAD` にまさにそのタグが付いていることも確認
+
+手動で行う場合の最低手順（スクリプトが使えない緊急時）:
+
+1. `VERSION`・`README.md` のバージョン行・`docs\build.md` の現在バージョン行を同じ値に更新
+2. `.\tools\check-version.ps1` と `.\build.ps1` が通ることを確認
+3. `git add VERSION README.md docs\build.md` → `git commit -m "Release v<version>"`
+4. `git tag -a v<version> -m "pljxl v<version>"`
+5. `.\tools\check-version.ps1 -Tag v<version> -RequireHeadTag` を確認
+6. 公開する場合のみ `git push origin main` と `git push origin v<version>`
 
 ## バージョン運用
 
 SemVer の `0.y.z`（初期開発）で運用します。
 
-- 現在のバージョン: **0.1.0**（初期プレビュー）
+- 現在のバージョン: **0.1.0**
 - `0.1.1` — バグ修正・ドキュメントのみ
 - `0.2.0` — オプション追加、設定キー追加、出力名や挙動の変更（0.x では破壊的変更も minor 側で吸収）
 - `1.0.0` — CLI オプション・`pljxl.ini` のキー・出力命名規則が固まり、実運用を経てから
-- ローカルビルドの既定バージョンは `pljxl\CMakeLists.txt` の `PLJXL_VERSION`。CI ではタグから `-Version` で上書きし、両者の一致を検証します。
+- バージョンの更新は `tools\release.ps1` のみで行い、`VERSION`・`README.md`・`docs\build.md` の 3 箇所が自動で更新されます。手動で複数箇所を書き換えないでください。
+- 過去のバージョンには遡ってタグを作成しません（タグは今後のバージョン更新時から付与）。
+- 現在のバージョンは `VERSION` ファイル、`--version` の出力、ログのヘッダで確認できます。
 - リンクする libjxl のバージョンは `--version` とログのヘッダ（`libjxl 0.13.0 (git 5a7da83)`）で確認できます。

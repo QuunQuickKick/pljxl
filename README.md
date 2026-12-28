@@ -6,7 +6,7 @@ Google の [libjxl](https://github.com/libjxl/libjxl)（JPEG XL リファレン�
 > 本プロジェクトは Google や DxO Labs とは無関係の非公式ツールであり、提携・承認・スポンサー関係はありません。
 > DxO および PhotoLab は DxO Labs の商標、Google および libjxl / JPEG XL は Google LLC の商標またはプロジェクトです。
 
-**バージョン: 0.1.0（初期プレビュー）** ／ Windows 10・11 x64 ／ ライセンス: BSD-3-Clause
+**バージョン: 0.1.0**（初期プレビュー） ／ Windows 10・11 x64 ／ ライセンス: BSD-3-Clause
 
 ## 特徴
 
@@ -83,7 +83,7 @@ python -m venv .venv
 
 - 必要なもの: Windows 10/11 x64、Visual Studio 2022 Build Tools（C++ x64、CMake、Ninja）、Git、PowerShell 5.1+、テスト用に Python 3
 - `libjxl` はサブモジュールとして v0.13.0（commit 固定）で参照し、`build.ps1` が必要なサブモジュール（highway / brotli / skcms）だけ取得します（リポジトリにソースは含めません）
-- バージョン指定は `.\build.ps1 -Version 0.1.0`。クリーンビルドは `-Clean`、テスト省略は `-SkipTests`
+- クリーンビルドは `-Clean`、テスト省略は `-SkipTests`。バージョンは `VERSION` ファイルで管理し、更新は `tools\release.ps1` で行います（[docs/build.md](docs/build.md) 参照）
 - 詳細は [docs/build.md](docs/build.md) を参照してください
 
 ## ライセンス

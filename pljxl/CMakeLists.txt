@@ -34,13 +34,11 @@ if(GIT_FOUND)
   endif()
 endif()
 
-# The version below is the source of truth. build.ps1 -Version passes the
-# version via the PLJXL_VERSION_OVERRIDE environment variable, so changing the
-# default here takes effect even with an existing build directory and no
-# cached value can go stale.
-set(PLJXL_VERSION "0.1.0")
-if(DEFINED ENV{PLJXL_VERSION_OVERRIDE} AND NOT "$ENV{PLJXL_VERSION_OVERRIDE}" STREQUAL "")
-  set(PLJXL_VERSION "$ENV{PLJXL_VERSION_OVERRIDE}")
+# The repository-root VERSION file is the single source of truth for the
+# version (shared by CMake, build.ps1, the CI workflow and tools/release.ps1).
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" PLJXL_VERSION LIMIT_COUNT 1)
+if(NOT PLJXL_VERSION MATCHES [=[^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$]=])
+  message(FATAL_ERROR "Invalid or missing VERSION file: '${PLJXL_VERSION}'")
 endif()
 
 # Locate the static libraries produced by the libjxl build tree.
