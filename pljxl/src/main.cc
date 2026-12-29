@@ -35,6 +35,7 @@
 #include "win_decode.h"
 #include "pl/atomic_write.h"
 #include "pl/console.h"
+#include "pl/job.h"
 #include "pl/path.h"
 #include "pl/progress_window.h"
 #include "pl/exif.h"
@@ -403,14 +404,12 @@ bool JpegDimensions(const std::vector<uint8_t>& d, uint32_t* w, uint32_t* h) {
 }
 
 bool ExifBoxEligible(const std::vector<uint8_t>& exif) {
-  if (exif.size() < 14 || memcmp(exif.data(), "Exif\0\0", 6) != 0) return false;
-  const uint8_t* t = exif.data() + 6;
-  return (t[0] == 'I' && t[1] == 'I' && t[2] == 42 && t[3] == 0) ||
-         (t[0] == 'M' && t[1] == 'M' && t[2] == 0 && t[3] == 42);
+  return pl::IsValidExifPayload(exif);
 }
 
 bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
-                 const Config& cfg, Output* out, std::wstring* error) {
+                 const Config& cfg, Output* out,
+                 pl::OutputReservations* reserved, std::wstring* error) {
   auto t0 = std::chrono::steady_clock::now();
   if (!FileExists(input)) {
     *error = L"file not found";
@@ -505,19 +504,22 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
 
   std::wstring werr;
   WriteResult wr = WriteResult::kError;
-  if (cfg.overwrite) {
+  auto write_fresh = [&](int start) -> bool {
+    for (int n = start; n < 10000; ++n) {
+      output = (n == 0) ? base : InsertCounter(base, n);
+      if (reserved->Contains(output)) continue;
+      wr = WriteFileAtomic(output, encoded, false, &werr);
+      if (wr != WriteResult::kExists) return true;
+    }
+    return false;
+  };
+  if (cfg.overwrite && !reserved->Contains(base)) {
     wr = WriteFileAtomic(base, encoded, true, &werr);
     if (wr == WriteResult::kBusy) {
       // The existing output file is in use or read-only and cannot be
       // replaced. Keep the export working by choosing the next -1, -2, ...
       // name instead of failing.
-      for (int n = 1; n < 10000; ++n) {
-        output = InsertCounter(base, n);
-        if (PathsEquivalent(input, output)) continue;
-        wr = WriteFileAtomic(output, encoded, false, &werr);
-        if (wr != WriteResult::kExists) break;
-      }
-      if (wr == WriteResult::kExists) {
+      if (!write_fresh(1)) {
         *error = L"cannot find a unique output file name for " + base;
         return false;
       }
@@ -528,14 +530,9 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
       }
     }
   } else {
-    // No-overwrite: move without replacing and retry -1, -2, ... on collision.
-    for (int n = 0; n < 10000; ++n) {
-      output = (n == 0) ? base : InsertCounter(base, n);
-      if (PathsEquivalent(input, output)) continue;
-      wr = WriteFileAtomic(output, encoded, false, &werr);
-      if (wr != WriteResult::kExists) break;
-    }
-    if (wr == WriteResult::kExists) {
+    // No-overwrite, or the base name would collide with another input or an
+    // output already produced in this batch: never replace the destination.
+    if (!write_fresh(0)) {
       *error = L"cannot find a unique output file name for " + base;
       return false;
     }
@@ -544,6 +541,7 @@ bool ProcessFile(IWICImagingFactory* factory, const std::wstring& input,
     *error = L"cannot write " + output + L": " + werr;
     return false;
   }
+  reserved->Add(output);
   bool temp_deleted = false;
   std::wstring cleanup_note;
   if (ni.is_temp && cfg.delete_temp && !PathsEquivalent(input, output)) {
@@ -892,6 +890,9 @@ int Run(int argc, wchar_t** argv) {
   HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   if (FAILED(hr)) {
     out.Error(L"COM initialization failed");
+    if (!out.has_console() && cfg.gui_errors) {
+      pl::ShowMessageBox(kToolName, L"COM initialization failed.", true);
+    }
     out.Close();
     return 1;
   }
@@ -900,6 +901,11 @@ int Run(int argc, wchar_t** argv) {
                         IID_PPV_ARGS(&factory));
   if (FAILED(hr)) {
     out.Error(L"Windows Imaging Component (WIC) is not available");
+    if (!out.has_console() && cfg.gui_errors) {
+      pl::ShowMessageBox(
+          kToolName, L"Windows Imaging Component (WIC) is not available.",
+          true);
+    }
     CoUninitialize();
     out.Close();
     return 1;
@@ -955,6 +961,7 @@ int Run(int argc, wchar_t** argv) {
                           inputs.size());
   }
   if (show_console_progress) out.BeginProgress((int)inputs.size());
+  pl::OutputReservations reserved(inputs);
   std::vector<std::wstring> failures;
   int ok_count = 0;
   for (size_t idx = 0; idx < inputs.size(); ++idx) {
@@ -963,7 +970,7 @@ int Run(int argc, wchar_t** argv) {
     std::wstring err;
     bool ok = false;
     try {
-      ok = ProcessFile(factory.Get(), input, cfg, &out, &err);
+      ok = ProcessFile(factory.Get(), input, cfg, &out, &reserved, &err);
     } catch (const std::exception& e) {
       err = L"unexpected error: " + pl::Utf8ToWide(e.what());
     } catch (...) {
