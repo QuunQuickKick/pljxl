@@ -123,6 +123,29 @@ def parse_exif_box(box):
     return ex
 
 
+def check_tiff_metadata(ex, label):
+    """Checks tags that the direct TIFF EXIF extraction must preserve."""
+    check(ex.get(271) == "TestMake", f"{label}: Make missing")
+    ifd = ex.get_ifd(0x8769)
+
+    def tag(t, default=None):
+        v = ex.get(t)
+        return ifd.get(t, default) if v is None else v
+
+    check(tag(18246) == 0, f"{label}: RatingPercent not preserved")
+    check(tag(18249) == 4, f"{label}: Rating not preserved")
+    check(tag(65000) == make_testdata.RICH_UNKNOWN_TAG,
+          f"{label}: unknown IFD0 tag not preserved")
+    check(ifd.get(42036) == "Test Lens 50mm f/1.8",
+          f"{label}: LensModel not preserved")
+    check(ifd.get(37510) == make_testdata.RICH_USER_COMMENT,
+          f"{label}: UserComment not preserved")
+    check(ifd.get(37500) == make_testdata.RICH_MAKER_NOTE,
+          f"{label}: MakerNote not preserved byte-for-byte")
+    gps = ex.get_ifd(0x8825)
+    check(gps.get(18) == "WGS-84", f"{label}: GPSMapDatum not preserved")
+
+
 def main():
     if os.path.isdir(WORK):
         shutil.rmtree(WORK)
@@ -266,6 +289,7 @@ def main():
                       f"{name}: Make/Model missing: {ex.get(271)!r} {ex.get(272)!r}")
                 check(ex.get(315) == "Test Photographer",
                       f"{name}: Artist missing: {ex.get(315)!r}")
+                check_tiff_metadata(ex, name)
         print(f"ok  {name:32s} -> {os.path.getsize(dst):>9,d} bytes")
 
     # --- Lossless encoding -------------------------------------------------

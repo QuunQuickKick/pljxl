@@ -13,7 +13,7 @@
 | `effort` | `7` | エンコーダの努力レベル 1〜10（1=lightning … 7=squirrel … 10=glacier）。高いほど低速で、一般に同画質で小さくなる。 |
 | `progressive` | `false` | プログレッシブ／レスポンシブデコードを有効化（`cjxl -p` 相当）。VarDCT ではプログレッシブ AC と DC を有効化。ロスレス（modular）では responsive/Squeeze を有効化し、ビット完全性は保ったまま段階的デコード可能になるが、ファイルサイズは大きくなる。 |
 | `threads` | `0` | ワーカースレッド数。`0` = 自動（libjxl の既定ワーカー数）。`1` で単一スレッド。上限 256。 |
-| `keep_exif` | `true` | 元画像の EXIF を JPEG XL の Exif ボックスとして埋め込む。EXIF の Orientation は codestream の orientation にも反映。 |
+| `keep_exif` | `true` | 元画像の EXIF を JPEG XL の Exif ボックスとして埋め込む。TIFF はクラシック TIFF の IFD を直接解析し、IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持する（画像構造タグと IFD1 サムネイルは除く）。BigTIFF・解析失敗時は WIC 再構築にフォールバックして `note:` を出し、16 MiB 超過時は MakerNote など大きなタグから省略して `note:` を出す。EXIF の Orientation は codestream の orientation にも反映。 |
 | `keep_icc` | `true` | 元画像の ICC プロファイルを埋め込む（色変換はしない）。ロスレス時はバイト単位で保持。損失あり時は libjxl が色情報を内部表現で保持するため、デコーダが返す ICC は元ファイルとバイト同一にはならない。RGB 画像には RGB プロファイル、グレー画像には GRAY プロファイルのみ対応（非対応プロファイルは無視して sRGB 扱い）。 |
 | `keep_xmp` | `true` | 元画像の XMP を JPEG XL の `xml ` ボックスとして埋め込む（XMP パケットをそのまま、非圧縮、16 MiB まで）。取得元は TIFF タグ 700、PNG の非圧縮 iTXt（`XML:com.adobe.xmp`）、JPEG の標準 APP1 XMP。圧縮 iTXt・Extended XMP・16 MiB 超は警告してスキップ。BMP / GIF からは取得しない。 |
 | `jpeg_transcode` | `auto` | JPEG 入力時の扱い。`auto`: JPEG なら可逆トランスコード（ただし `keep_exif`・`keep_icc`・`keep_xmp` がすべて true のときのみ。false のフラグがある場合や失敗時は WIC 画素エンコードへフォールバック）。`on`: 可逆トランスコードを必須とし、失敗時やメタデータ除去フラグがある場合はエラー。`off`: 常に WIC でデコードして画素としてエンコード。 |
