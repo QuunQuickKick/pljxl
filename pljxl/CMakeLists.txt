@@ -63,13 +63,14 @@ pljxl_find_lib(BROTLIENC_LIBRARY brotlienc)
 pljxl_find_lib(BROTLIDEC_LIBRARY brotlidec)
 pljxl_find_lib(BROTLICOMMON_LIBRARY brotlicommon)
 
+# Canonical BSD-3-Clause common core vendored at a fixed commit. The snapshot
+# and pin file are verified by build.ps1 before configuring.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../common/pltools-common" "${CMAKE_CURRENT_BINARY_DIR}/pltools-common")
+
 add_executable(pljxl WIN32
   src/main.cc
-  src/common.cc
-  src/exif.cc
   src/win_decode.cc
   src/encode.cc
-  src/progress_window.cc
 )
 
 target_compile_definitions(pljxl PRIVATE
@@ -87,6 +88,7 @@ target_include_directories(pljxl PRIVATE
 )
 
 target_link_libraries(pljxl PRIVATE
+  plcommon
   "${JXL_LIBRARY}"
   "${JXL_CMS_LIBRARY}"
   "${JXL_THREADS_LIBRARY}"
@@ -94,12 +96,6 @@ target_link_libraries(pljxl PRIVATE
   "${BROTLIENC_LIBRARY}"
   "${BROTLIDEC_LIBRARY}"
   "${BROTLICOMMON_LIBRARY}"
-  windowscodecs
-  ole32
-  propsys
-  shell32
-  user32
-  gdi32
 )
 
 # Also copy the exe next to the build output for convenience.

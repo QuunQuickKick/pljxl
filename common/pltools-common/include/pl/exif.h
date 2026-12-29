@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Copyright (c) 2026 QQK
+//
 // EXIF / XMP metadata extraction (JPEG APP1, PNG eXIf/iTXt) and TIFF -> EXIF
 // APP1 rebuilding from WIC metadata.
 #pragma once

@@ -68,7 +68,12 @@ The zip also includes `LICENSE` and this `THIRD_PARTY_NOTICES.md`.
   v0.13.0 (`5a7da83447212fe4900fc29ce97430b881caa67e`). Its `LICENSE` and
   `PATENTS` files are kept in the submodule.
 - The pljxl-specific code in this repository is licensed under the
-  BSD-3-Clause license, Copyright (c) 2026 QQK; see `LICENSE`.
+  BSD-3-Clause license, Copyright (c) 2026 QQK; see `LICENSE`. Generic helpers
+  come from the separate **pltools common core** project
+  (https://github.com/QuunQuickKick/plcommon), also BSD-3-Clause, Copyright (c)
+  2026 QQK, vendored at a fixed commit under `common/pltools-common/` (see
+  `common/pltools-common.pin.json`). Its license text is bundled as
+  `licenses/LICENSE.pltools-common`.
 - XMP metadata is copied as raw bytes by this project's own code; no
   third-party XMP toolkit or SDK is used.
 - The executables are built with MSVC and statically link the Microsoft C/C++
