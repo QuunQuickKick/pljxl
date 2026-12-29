@@ -181,19 +181,22 @@ def main():
 
         data = read_bytes(dst)
         exp_shape = (height, width) if ch == 1 else (height, width, 3)
+        # Default lossy output is 8-bit even for 16-bit input (Windows 11
+        # Photos/Explorer WIC decoder compatibility).
+        exp_dtype = np.uint8
         arr = imagecodecs.jpegxl_decode(data)
-        check(arr.shape == exp_shape and arr.dtype == dtype,
-              f"{name}: decoded {arr.shape} {arr.dtype} != {exp_shape} {dtype}")
+        check(arr.shape == exp_shape and arr.dtype == exp_dtype,
+              f"{name}: decoded {arr.shape} {arr.dtype} != {exp_shape} {exp_dtype}")
         info = imagecodecs.jpegxl_info(data)
-        check(info["shape"] == exp_shape and info["dtype"] == dtype,
+        check(info["shape"] == exp_shape and info["dtype"] == exp_dtype,
               f"{name}: jxl info {info['shape']} {info['dtype']}")
 
         meta = probe_meta(dst)
         check(meta["rc"] == 0, f"{name}: jxlprobe failed")
         check(int(meta.get("xsize", 0)) == width and int(meta.get("ysize", 0)) == height,
               f"{name}: codestream size {meta.get('xsize')}x{meta.get('ysize')}")
-        check(int(meta.get("bits_per_sample", 0)) == (16 if dtype == np.uint16 else 8),
-              f"{name}: bits_per_sample {meta.get('bits_per_sample')}")
+        check(int(meta.get("bits_per_sample", 0)) == 8,
+              f"{name}: bits_per_sample {meta.get('bits_per_sample')} (default lossy output should be 8-bit)")
         check(int(meta.get("num_color_channels", 0)) == ch,
               f"{name}: num_color_channels {meta.get('num_color_channels')}")
         check(int(meta.get("num_extra_channels", -1)) == 0,
@@ -303,6 +306,21 @@ def main():
     p = os.path.join(ll, "photo_srgb_8_ll8.jxl")
     check(rc == 0 and os.path.exists(p) and np.array_equal(decode_jxl(p), ideal8),
           f"lossless 8-bit: rc={rc} {err}")
+
+    # Lossless ignores lossy_bits and keeps 16-bit output / bit-exact pixels.
+    rc, out, err = run(["-o", ll, "--suffix", "_lb8", "--lossless",
+                        "--lossy-bits", "8", src16])
+    p = os.path.join(ll, "photo_srgb_16_lb8.jxl")
+    check(rc == 0 and os.path.exists(p), f"lossless + --lossy-bits 8: rc={rc} {err}")
+    if os.path.exists(p):
+        m = probe_meta(p)
+        check(int(m["bits_per_sample"]) == 16,
+              f"lossless must ignore lossy_bits=8 (bits={m['bits_per_sample']})")
+        check(np.array_equal(decode_jxl(p), ideal16),
+              "lossless + --lossy-bits 8 must stay bit-exact")
+    check("lossy_bits 8" in out, f"header should show lossy_bits 8: {out!r}")
+    check("16-bit lossless JXL" in out,
+          f"lossless 16-bit should emit the Windows WIC note: {out!r}")
 
     # Wide-gamut ICC in lossless mode is kept byte-for-byte.
     wide = os.path.join(DATA, "photo_widegamut_16.tif")
@@ -512,6 +530,66 @@ def main():
               f"progress should report metadata skipped: {out!r}")
     check("quality 85" in out, f"quality 85 should be reported: {out!r}")
 
+    # --lossy-bits: default is 8-bit output even for 16-bit input, which the
+    # Windows 11 Photos/Explorer WIC decoder requires; 10/12/16 opt into that
+    # bit depth for 16-bit input (lossy output).
+    rc, out, err = run(["-o", opt, "--suffix", "_lbdef", src16])
+    p_lbdef = os.path.join(opt, "photo_srgb_16_lbdef.jxl")
+    check(rc == 0 and os.path.exists(p_lbdef),
+          f"default lossy 16-bit input: rc={rc} {err}")
+    if os.path.exists(p_lbdef):
+        m = probe_meta(p_lbdef)
+        check(int(m["bits_per_sample"]) == 8,
+              f"default lossy 16-bit input should produce 8-bit JXL: {m['bits_per_sample']}")
+        a = decode_jxl(p_lbdef)
+        check(a.dtype == np.uint8 and a.shape == (1200, 1800, 3),
+              f"default lossy 16-bit input should decode as 8-bit RGB: {a.dtype} {a.shape}")
+    check("lossy_bits 8" in out, f"header should report lossy_bits 8: {out!r}")
+    check("lossy JXL may be displayed" not in out,
+          f"8-bit lossy output should not emit the above-8-bit note: {out!r}")
+
+    for bits in (10, 12, 16):
+        suffix = f"_lb{bits}"
+        rc, out, err = run(["-o", opt, "--suffix", suffix,
+                            "--lossy-bits", str(bits), src16])
+        p_lb = os.path.join(opt, f"photo_srgb_16{suffix}.jxl")
+        check(rc == 0 and os.path.exists(p_lb),
+              f"--lossy-bits {bits}: rc={rc} {err}")
+        if os.path.exists(p_lb):
+            m = probe_meta(p_lb)
+            check(int(m["bits_per_sample"]) == bits,
+                  f"--lossy-bits {bits} should produce {bits}-bit JXL: {m['bits_per_sample']}")
+            a = decode_jxl(p_lb)
+            check(a.dtype == np.uint16 and a.shape == (1200, 1800, 3),
+                  f"--lossy-bits {bits} should decode as 16-bit RGB: {a.dtype} {a.shape}")
+            check(not np.array_equal(a, ideal16),
+                  f"--lossy-bits {bits} output is lossy, not bit-exact")
+        check(f"lossy_bits {bits}" in out,
+              f"header should report lossy_bits {bits}: {out!r}")
+        check(f"{bits}-bit lossy JXL" in out,
+              f"--lossy-bits {bits} should emit the Windows WIC note: {out!r}")
+
+        # 8-bit input stays 8-bit even when a higher lossy_bits is requested.
+        suffix8 = f"_lb{bits}_8"
+        rc, out, err = run(["-o", opt, "--suffix", suffix8,
+                            "--lossy-bits", str(bits), src])
+        p_lb_8 = os.path.join(opt, f"photo_srgb_8{suffix8}.jxl")
+        check(rc == 0 and os.path.exists(p_lb_8),
+              f"--lossy-bits {bits} with 8-bit input: rc={rc} {err}")
+        if os.path.exists(p_lb_8):
+            m = probe_meta(p_lb_8)
+            check(int(m["bits_per_sample"]) == 8,
+                  f"8-bit input must stay 8-bit with --lossy-bits {bits}: {m['bits_per_sample']}")
+            check(decode_jxl(p_lb_8).dtype == np.uint8,
+                  f"8-bit input should decode as 8-bit with --lossy-bits {bits}")
+        check("lossy JXL may be displayed" not in out,
+              f"8-bit input with --lossy-bits {bits} should not emit the note: {out!r}")
+
+    for bad in ("7", "9", "14", "18", "abc"):
+        rc, out, err = run(["--lossy-bits", bad, src])
+        check(rc == 2 and "invalid lossy-bits" in err,
+              f"invalid --lossy-bits {bad}: rc={rc} err={err!r}")
+
     # --no-xmp alone keeps ICC and EXIF.
     rc, out, err = run(["-o", opt, "--suffix", "_nx", "--no-xmp", src])
     p_nx = os.path.join(opt, "photo_srgb_8_nx.jxl")
@@ -712,7 +790,8 @@ def main():
     shutil.copyfile(EXE, os.path.join(exetest, "pljxl.exe"))
     with open(os.path.join(exetest, "pljxl.ini"), "w", encoding="utf-8") as f:
         f.write(
-            "quality=80\neffort=3\nprogressive=true\nthreads=1\nsuffix=_cfg\n"
+            "quality=80\neffort=3\nprogressive=true\nthreads=1\nlossy_bits=16\n"
+            "suffix=_cfg\n"
             "outdir=cfgout\noverwrite=true\ndelete_temp=false\nkeep_exif=false\n"
             "keep_xmp=false\nlog=false\nprogress=false\n"
         )
@@ -725,19 +804,25 @@ def main():
     check(os.path.exists(cfg_out), "ini outdir/suffix not applied")
     check(os.path.exists(cfg_in), "ini delete_temp=false not applied")
     for needle in ("quality 80", "effort 3", "progressive on", "threads 1",
-                   "exif off", "icc on", "xmp off"):
+                   "lossy_bits 16", "exif off", "icc on", "xmp off"):
         check(needle in out, f"ini setting not reflected ({needle}): {out!r}")
     if os.path.exists(cfg_out):
         m_cfg = probe_meta(cfg_out)
         check(m_cfg["exif"] == b"", "ini keep_exif=false not applied")
         check(m_cfg["xmp"] == b"", "ini keep_xmp=false not applied")
         check(len(m_cfg["icc"]) > 0, "ini keep_icc default (on) should keep ICC")
+        check(int(m_cfg["bits_per_sample"]) == 16,
+              f"ini lossy_bits=16 not applied: {m_cfg['bits_per_sample']}")
     # CLI overrides ini
-    rc, out, err = run(["--no-progressive", "-e", "5", "-d", "1.0", "--keep-temp", cfg_in],
+    rc, out, err = run(["--no-progressive", "-e", "5", "-d", "1.0",
+                        "--lossy-bits", "8", "--keep-temp", cfg_in],
                        exe=exe_cfg)
     check(rc == 0, f"ini+cli exit {rc} {err}")
-    for needle in ("distance 1.000", "effort 5", "progressive off"):
+    for needle in ("distance 1.000", "effort 5", "progressive off", "lossy_bits 8"):
         check(needle in out, f"CLI override not applied ({needle}): {out!r}")
+    if os.path.exists(cfg_out):
+        check(int(probe_meta(cfg_out)["bits_per_sample"]) == 8,
+              "CLI --lossy-bits 8 should override ini lossy_bits=16")
     check(os.path.exists(cfg_in), "--keep-temp should keep input")
 
     # Shipped default ini parses without warnings.
@@ -842,7 +927,7 @@ def main():
 
     rc, out, err = run(["--help"])
     check(rc == 0 and "--lossless" in out and "pljxl.exe" in out and
-          "--no-progress" in out, "--help output")
+          "--no-progress" in out and "--lossy-bits" in out, "--help output")
     rc, out, err = run(["--version"])
     check(rc == 0 and "pljxl" in out and "libjxl 0.13.0" in out, f"--version output: {out!r}")
     rc, out, err = run([])
@@ -861,12 +946,13 @@ def main():
     os.makedirs(badini)
     shutil.copyfile(EXE, os.path.join(badini, "pljxl.exe"))
     with open(os.path.join(badini, "pljxl.ini"), "w", encoding="utf-8") as f:
-        f.write("suffix=sub/dir\nlog=false\n")
+        f.write("suffix=sub/dir\nlossy_bits=14\nlog=false\n")
     bi = os.path.join(badini, "photo_DxO.tif")
     shutil.copyfile(os.path.join(DATA, "IMG_0001_openWith.tif"), bi)
     rc, out, err = run([bi], exe=os.path.join(badini, "pljxl.exe"))
     check(rc == 0, f"invalid ini suffix: exit {rc} {err}")
     check("invalid suffix" in out, "invalid ini suffix should produce a warning")
+    check("invalid lossy_bits" in out, "invalid ini lossy_bits should produce a warning")
     check(os.path.exists(os.path.join(badini, "photo_jxl.jxl")),
           "invalid ini suffix should fall back to the default suffix")
     check(not os.path.exists(os.path.join(badini, "sub")),
@@ -937,25 +1023,49 @@ def main():
             ex = parse_exif_box(m["exif"])
             check(ex.get(274) == 6, f"EXIF Orientation tag should stay 6: {ex.get(274)!r}")
 
-    # --- 16-bit input really uses 16-bit precision --------------------------
+    # --- Output bit depth and 16-bit input precision ------------------------
+    # Default lossy output is 8-bit for both 8-bit and 16-bit input (Windows
+    # WIC/Photos compatible); the encoder still receives 16-bit pixels.
     for name in ("grad16.tif", "grad8.tif"):
         rc, _, err = run(["-o", prec, "--suffix", "", "-d", "0.3", "--no-exif",
                           os.path.join(prec, name)])
         check(rc == 0, f"precision {name}: rc={rc} {err}")
-    a16 = decode_jxl(os.path.join(prec, "grad16.jxl"))
+    a16_default = decode_jxl(os.path.join(prec, "grad16.jxl"))
     a8 = decode_jxl(os.path.join(prec, "grad8.jxl"))
-    check(a16.dtype == np.uint16 and a8.dtype == np.uint8,
-          f"precision outputs should keep 16-bit / 8-bit: {a16.dtype} {a8.dtype}")
-    # Compare both decoded images in 8-bit units (ideal is the 16-bit source
-    # scaled down to 0..255).
+    check(a16_default.dtype == np.uint8 and a8.dtype == np.uint8,
+          f"default lossy outputs should be 8-bit: {a16_default.dtype} {a8.dtype}")
+    m_def = probe_meta(os.path.join(prec, "grad16.jxl"))
+    check(int(m_def["bits_per_sample"]) == 8,
+          f"default lossy 16-bit input should have bits_per_sample=8: {m_def['bits_per_sample']}")
+
+    # --lossy-bits 16 keeps a 16-bit lossy output for 16-bit input.
+    rc, out, err = run(["-o", prec, "--suffix", "_16", "-d", "0.3", "--no-exif",
+                        "--lossy-bits", "16", os.path.join(prec, "grad16.tif")])
+    check(rc == 0, f"precision grad16 --lossy-bits 16: rc={rc} {err}")
+    p16 = os.path.join(prec, "grad16_16.jxl")
+    a16 = decode_jxl(p16)
+    check(a16.dtype == np.uint16,
+          f"--lossy-bits 16 output should be 16-bit: {a16.dtype}")
+    m16 = probe_meta(p16)
+    check(int(m16["bits_per_sample"]) == 16,
+          f"--lossy-bits 16 should have bits_per_sample=16: {m16['bits_per_sample']}")
+    check("16-bit lossy JXL" in out, f"16-bit lossy should emit the WIC note: {out!r}")
+
+    # Compare decoded images in 8-bit units (ideal is the 16-bit source
+    # scaled down to 0..255). The 16-bit lossy path should be more accurate
+    # than the 8-bit input path.
     ideal = rgb16.astype(np.float64) / 257.0
     a16s = a16.astype(np.float64) / 257.0
     a8s = a8.astype(np.float64)
     mae16 = float(np.abs(a16s - ideal).mean())
     mae8 = float(np.abs(a8s - ideal).mean())
+    mae_default = float(np.abs(a16_default.astype(np.float64) - ideal).mean())
     check(mae16 < mae8 and not np.array_equal(a16s, a8s),
           f"16-bit path should beat 8-bit on a 16-bit gradient (mae16={mae16:.3f}, mae8={mae8:.3f})")
-    print(f"ok  16-bit precision: MAE 16-bit={mae16:.3f} vs 8-bit={mae8:.3f}")
+    check(mae_default < 2.0,
+          f"default 8-bit lossy output from 16-bit input is unexpectedly inaccurate (mae={mae_default:.3f})")
+    print(f"ok  output bits: 16-bit MAE={mae16:.3f}, 8-bit input MAE={mae8:.3f}, "
+          f"default 8-bit output MAE={mae_default:.3f}")
 
     # --- XMP metadata handling across formats -------------------------------
     xmpdir = os.path.join(WORK, "xmp")

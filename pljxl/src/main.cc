@@ -420,6 +420,10 @@ void PrintHelp(Output* out) {
       L"  -q, --quality N        Quality 1..100 mapped to distance (100 = lossless;\r\n"
       L"                         overrides -d; the last of -d/-q/--lossless wins)\r\n"
       L"      --lossless         Mathematically lossless (modular mode, keeps 16-bit)\r\n"
+      L"      --lossy-bits N     Bit depth of lossy output: 8 (default), 10, 12 or 16\r\n"
+      L"                         (10/12/16 apply to 16-bit input only). 8-bit is\r\n"
+      L"                         compatible with the Windows 11 Photos/Explorer WIC\r\n"
+      L"                         decoder, which misrenders above-8-bit JXL\r\n"
       L"  -e, --effort N         Encoder effort 1..10, higher = slower/smaller (default 7)\r\n"
       L"  -p, --progressive      Enable progressive/responsive decoding\r\n"
       L"      --no-progressive   Disable progressive mode (default)\r\n"
@@ -527,6 +531,14 @@ bool ParseJpegTranscode(const std::wstring& value, std::string* out) {
   return false;
 }
 
+bool ParseLossyBits(const std::wstring& value, int* out) {
+  int v = 0;
+  if (!ParseIntRange(value, 8, 16, &v)) return false;
+  if (v != 8 && v != 10 && v != 12 && v != 16) return false;
+  *out = v;
+  return true;
+}
+
 std::wstring ReadTextFile(const std::wstring& path, bool* ok) {
   *ok = false;
   HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
@@ -618,6 +630,14 @@ bool LoadIni(const std::wstring& path, Config* cfg,
         has_lossless = b;
       } else {
         warnings->push_back(L"invalid boolean value for lossless: " + value);
+      }
+    } else if (key == L"lossy_bits") {
+      int lb = 0;
+      if (ParseLossyBits(value, &lb)) {
+        cfg->enc.lossy_bits = lb;
+      } else {
+        warnings->push_back(
+            L"invalid lossy_bits value (expected 8, 10, 12 or 16): " + value);
       }
     } else if (key == L"effort") {
       if (ParseIntRange(value, 1, 10, &iv)) {
@@ -1139,6 +1159,8 @@ struct CliOverrides {
   Mode mode = Mode::kNone;  // last of -d / -q / --lossless wins
   int quality = 90;
   float distance = 1.0f;
+  bool has_lossy_bits = false;
+  int lossy_bits = 8;
   bool has_effort = false;
   int effort = 7;
   bool has_progressive = false;
@@ -1224,6 +1246,17 @@ int Run(int argc, wchar_t** argv) {
       }
     } else if (a == L"--lossless") {
       ov.mode = CliOverrides::Mode::kLossless;
+    } else if (a == L"--lossy-bits") {
+      if (need_value(&i, a, &value)) {
+        int lb = 0;
+        if (ParseLossyBits(value, &lb)) {
+          ov.has_lossy_bits = true;
+          ov.lossy_bits = lb;
+        } else {
+          arg_errors.push_back(
+              L"invalid lossy-bits (expected 8, 10, 12 or 16): " + value);
+        }
+      }
     } else if (a == L"-e" || a == L"--effort") {
       if (need_value(&i, a, &value)) {
         int e = 0;
@@ -1352,6 +1385,7 @@ int Run(int argc, wchar_t** argv) {
     case CliOverrides::Mode::kNone:
       break;
   }
+  if (ov.has_lossy_bits) cfg.enc.lossy_bits = ov.lossy_bits;
   if (ov.has_effort) cfg.enc.effort = ov.effort;
   if (ov.has_progressive) cfg.enc.progressive = ov.progressive;
   if (ov.has_threads) cfg.enc.threads = ov.threads;
@@ -1443,6 +1477,7 @@ int Run(int argc, wchar_t** argv) {
     } else {
       header += L"auto";
     }
+    header += L" | lossy_bits " + std::to_wstring(cfg.enc.lossy_bits);
     header += L" | exif ";
     header += cfg.enc.keep_exif ? L"on" : L"off";
     header += L" | icc ";

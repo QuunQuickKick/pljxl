@@ -44,6 +44,13 @@ struct EncodeOptions {
   int effort = 7;            // 1..10
   bool progressive = false;  // progressive / responsive decoding
   int threads = 0;           // 0 = auto, otherwise worker thread count
+  // Bit depth of the JXL output for lossy encoding: 8, 10, 12, or 16.
+  // 8-bit output is used even for 16-bit input (the encoder still receives
+  // the full 16-bit pixels) because the Windows 11 WIC JPEG XL codec decodes
+  // any above-8-bit SDR JXL as half-float and Photos/Explorer show wrong
+  // colors. 10/12/16 only apply to 16-bit input; lossless always keeps the
+  // source depth.
+  int lossy_bits = 8;
   bool keep_exif = true;
   bool keep_icc = true;
   bool keep_xmp = true;

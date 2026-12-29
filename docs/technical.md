@@ -38,7 +38,8 @@
      - ロスレス（`lossless` / `quality>=100` / `distance<=0`）なら `JxlEncoderSetFrameLossless(fs, TRUE)` と距離 0
    - **コンテナ**: `have_exif || have_xmp` のとき `JxlEncoderUseContainer(TRUE)`。どちらも無ければ raw codestream。
    - **基本情報**（`JxlEncoderInitBasicInfo` → `JxlEncoderSetBasicInfo`）:
-     - `xsize` / `ysize`、`bits_per_sample` = 8 or 16、`exponent_bits_per_sample=0`、`num_color_channels` = 1 or 3、`num_extra_channels=0`、`alpha_bits=0`
+     - `xsize` / `ysize`、`bits_per_sample` = 出力ビット深度（下記）、`exponent_bits_per_sample=0`、`num_color_channels` = 1 or 3、`num_extra_channels=0`、`alpha_bits=0`
+     - 出力ビット深度: ロスレス時は入力深度（8bit 入力→8、16bit 入力→16）。非可逆時は `lossy_bits` に従い、既定の 8 は 16bit 入力でも 8bit 出力、`10`/`12`/`16` は 16bit 入力のみその深度で出力（8bit 入力は常に 8bit）。Windows 11 の WIC JPEG XL コーデックが 8bit 超の SDR JXL を half float にデコードしてフォトで色が崩れるため、非可逆の既定を 8bit にしている
      - `uses_original_profile` = ロスレス時 true、損失あり時 false（XYB / VarDCT、cjxl と同じ）
      - `orientation` = 元 EXIF の Orientation タグ（1〜8、無ければ 1）。WIC は回転しないため画素と整合する
    - **色エンコーディング**:
@@ -48,7 +49,8 @@
      - **EXIF**: `img.exif`（`Exif\0\0` + TIFF）を検証し、先頭 4 バイトを 0（TIFF ヘッダオフセット）にした `[0,0,0,0] + TIFF` を `JxlEncoderAddBox("Exif", ..., compress=FALSE)` で追加（libjxl 公式エンコーダと同じ形式）。
      - **XMP**: `opt.keep_xmp && !img.xmp.empty() && img.xmp.size() <= kMaxXmpBytes` のとき、XMP パケットをそのまま `JxlEncoderAddBox("xml ", ..., compress=FALSE)` で追加（上限超過は警告スキップ）。
      - ボックスを使う場合は `JxlEncoderUseBoxes()`、追加後に `JxlEncoderCloseBoxes()`。
-   - **画素**: `JxlPixelFormat`（`num_channels` = 1/3、`JXL_TYPE_UINT8` / `JXL_TYPE_UINT16`、`JXL_NATIVE_ENDIAN`）で `JxlEncoderAddImageFrame()`。
+   - **画素**: `JxlPixelFormat`（`num_channels` = 1/3、入力データ型は元画像の深度に従い `JXL_TYPE_UINT8` / `JXL_TYPE_UINT16`、`JXL_NATIVE_ENDIAN`）で `JxlEncoderAddImageFrame()`。出力ビット深度が 8bit でも 16bit 入力は `JXL_TYPE_UINT16` のまま渡す（libjxl は基本情報のビット深度と入力データ型が異なることを許可しており、エンコード内部では 16bit 精度が使われる）。
+   - 8bit 超出力（`lossy_bits=10`/`12`/`16` の非可逆、または 16bit 入力のロスレス）では `warnings` に Windows 11 フォト／エクスプローラの WIC デコーダで誤表示される旨の `note:` を追加する。
    - `JxlEncoderCloseInput()` → `JxlEncoderProcessOutput()` を 64 KiB バッファで `JXL_ENC_SUCCESS` まで繰り返し、出力ベクタに連結。
    - **JPEG トランスコード**（`EncodeJxlFromJpeg`）: `JxlEncoderUseContainer(TRUE)`、`JxlEncoderStoreJPEGMetadata(TRUE)`、`JxlEncoderAddJPEGFrame()`、`JxlEncoderCloseInput()` → `ProcessOutput()`。EXIF / XMP / ICC などのメタデータは libjxl が JPEG から引き継ぐ（`keep_exif`・`keep_icc`・`keep_xmp` がすべて true であることが前提）。`effort` のみ設定。
 6. **書き込みと後片付け（`ProcessFile`）**
@@ -57,7 +59,7 @@
    - `overwrite=false` の場合は置換なしで移動し、`ERROR_ALREADY_EXISTS`（および既存ファイルがロックされていて置換できない場合）は `-1`, `-2` … とリトライ。10000 個尽きたらエラー。
    - `overwrite=true` でも、移動先の既存ファイルが他プロセスに開かれている・読み取り専用などで置き換えられない場合（対象ファイルが存在し、エラーがアクセス拒否／共有違反／ロック違反）は `WriteResult::kBusy` を返し、`ProcessFile` が `-1`, `-2` … の別名で保存して `note: <既存名> could not be replaced ...; saved as <別名>` を出力する。既存ファイルは変更しない。
    - 入力が中間ファイル（`temp_suffixes` 一致）で `delete_temp=true`、かつ入出力が同一ファイルでない場合に限り、書き込み成功後に元ファイルを削除。
-   - 1 ファイルごとに「入力 → 出力、解像度、元形式、画質設定（または JPEG lossless transcode）、effort、progressive、サイズ、bpp、ICC/EXIF/XMP の有無（実際に埋め込まれたかの判定）、処理時間、temp removed」を出力。
+   - 1 ファイルごとに「入力 → 出力、解像度、元形式、画質設定（または JPEG lossless transcode）、effort、progressive、サイズ、bpp、ICC/EXIF/XMP の有無（実際に埋め込まれたかの判定）、処理時間、temp removed」を出力。起動ヘッダーには `lossy_bits`（8/10/12/16）も表示する。
 7. **エラー時の動作**
    - 複数ファイルは 1 つ失敗しても残りを続行し、1 つでも失敗があれば終了コード 1（引数エラーは 2、成功は 0）。
    - ファイル処理ごと・`wWinMain` 全体で例外を捕捉し、異常終了しない。

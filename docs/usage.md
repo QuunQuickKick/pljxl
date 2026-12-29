@@ -8,7 +8,8 @@
 - PhotoLab の「アプリケーションへエクスポート」は、編集結果を中間ファイル（**TIFF 8/16bit**、JPEG など）として元画像の隣に書き出し、そのパスを引用符付きで外部アプリに渡します。PhotoLab 9 では中間ファイル名は **`元名_DxO.tif`** です（一部のバージョン・経路では `元名_openWith.tif`）。
 - 画質を最優先するなら PhotoLab からは **16bit TIFF** を渡すのが最適ですが、`cjxl.exe` では読めないため、WIC でデコードして libjxl に直接渡す `pljxl.exe` を用意しました。
   - 16bit 入力は 16bit のまま libjxl に渡します（8bit に丸めません）。
-  - ロスレスモード（`--lossless` / `lossless=true`）は 16bit を完全可逆で保存し、ICC もバイト単位で保持します。
+  - 非可逆（既定 `distance=1.0`）の JXL 出力は **8bit** です。Windows 11 のフォト／エクスプローラが使う WIC の JPEG XL デコーダは 8bit 超の JXL を half float としてデコードして色を誤表示するため、16bit 入力でも 8bit の JXL にして回避します（エンコードには 16bit の画素がそのまま渡ります）。10/12/16bit の非可逆出力が必要な場合は `--lossy-bits 10|12|16`（または ini の `lossy_bits=10|12|16`）を指定します。16bit 入力のみ有効で、8bit 入力は常に 8bit 出力です。
+  - ロスレスモード（`--lossless` / `lossless=true`）は 16bit を完全可逆で保存し、ICC もバイト単位で保持します（16bit 出力のため Windows のフォトでは正しく表示されません。libjxl 系ビューアを使用してください）。
   - 損失ありモード（既定 `distance=1.0`）は libjxl の XYB（VarDCT）で視覚的にロスレスな圧縮を行います。
   - ICC プロファイルは色変換せずそのまま扱います（sRGB / Adobe RGB / Display P3 / ProPhoto など何でも可）。
   - EXIF（カメラ・レンズ・露出・撮影日時・著作権・GPS など）を保持します。
@@ -73,6 +74,7 @@
 ### JPEG XL の表示について
 
 - JPEG XL（`.jxl`）は Windows 標準の「フォト」では表示できない場合があります。閲覧には JPEG XL 対応のビューアや拡張機能（JPEG XL 対応ブラウザ、IrfanView プラグイン、Adobe 系アプリ、各種対応ソフトウェアなど）を使用してください。
+- **Windows 11 のフォト／エクスプローラは 8bit 超の JXL を正しく表示できません。** Microsoft の JPEG XL Image Extension（WIC コーデック、1.2.73.0 で確認）は 10/12/16bit の SDR JXL をすべて half float にデコードするため、読み込み完了後に色が淡くなる・暗くなるなどの誤表示が起きます。pljxl は非可逆出力を既定で 8bit にするのでフォトでも正しく表示されます。`--lossy-bits 10|12|16` や `--lossless` の 8bit 超出力は Firefox など libjxl を直接使うビューアで閲覧してください。
 - 出力はコンテナ形式（メタデータボックスあり）または raw codestream（EXIF なしの場合）です。どちらも標準の `.jxl` ファイルとして扱えます。
 
 ## コマンドラインでの使い方
@@ -83,6 +85,9 @@
 
 # 完全可逆（16bit 保持、modular、ICC もバイト単位で保持）
 .\dist\pljxl.exe --lossless photo.tif
+
+# 16bit 入力から 10/12/16bit の非可逆 JXL を出力（libjxl 系ビューア向け）
+.\dist\pljxl.exe --lossy-bits 16 photo.tif
 
 # 出力先と接尾辞を指定、quality 92、effort 8、progressive
 .\dist\pljxl.exe -o D:\Export --suffix "" -q 92 -e 8 -p photo.tif
@@ -113,7 +118,8 @@
 |---|---|
 | `-d, --distance D` | Butteraugli 距離 0〜25（小さいほど高画質、既定 1.0）。0 はロスレス扱い |
 | `-q, --quality N` | 画質 1〜100（距離に変換。90 は距離 1.0 相当、100 はロスレス扱い） |
-| `--lossless` | 完全可逆（modular モード、16bit 保持、ロスレス時は ICC もバイト単位で保持） |
+| `--lossless` | 完全可逆（modular モード、16bit 保持、ロスレス時は ICC もバイト単位で保持）。`lossy_bits` は無視され、入力のビット深度を保持 |
+| `--lossy-bits N` | 非可逆時の出力ビット深度: `8`（既定）、`10`、`12`、`16`。`10`/`12`/`16` は 16bit 入力にのみ有効（8bit 入力は常に 8bit）。8bit 超出力は Windows 11 フォト／エクスプローラで誤表示されるため `note:` を出す。`8` でもエンコーダには 16bit 入力の画素をそのまま渡す |
 | `-e, --effort N` | エンコーダの努力レベル 1〜10（既定 7）。高いほど低速だが一般に小さいファイルになる |
 | `-p, --progressive` / `--no-progressive` | プログレッシブ／レスポンシブデコードを有効化（既定オフ）。`cjxl -p` 相当（VarDCT ではプログレッシブ AC/DC、ロスレス modular では responsive/Squeeze を有効化） |
 | `-j, --threads N` | ワーカースレッド数。0 = 自動（既定）、1 = 単一スレッド |
@@ -160,6 +166,7 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 | JPEG 入力 | WIC デコード後に再エンコード | 既定で可逆トランスコード（`--jpeg-transcode` で変更） |
 | スレッド | 常に単一 | `--threads` で指定可（既定は自動） |
 | ICC の扱い | バイト単位で埋め込み | ロスレス時はバイト単位、損失あり時は libjxl が色情報を正規化して保持 |
+| 出力ビット深度 | 常に 8bit | 非可逆は既定 8bit（`--lossy-bits 10|12|16` で 16bit 入力のみ 10/12/16bit）、ロスレスは入力深度を保持 |
 | XMP の出力先 | JPEG APP1（65,504 バイトまで） | JXL `xml ` ボックス（16 MiB まで） |
 | その他 | 同じ命名・中間ファイル処理・EXIF・XMP 読み取り・ログ・エラー処理 | ← 共通 |
 
@@ -176,4 +183,5 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **ICC プロファイルが出力に入らない**: PhotoLab のエクスポート設定でカラープロファイルを埋め込むようにしてください（ログの `ICC no` は ICC が入っていないことを示します）。グレースケール画像に RGB 用 ICC が付いている場合は libjxl の制約により埋め込めず、グレーの sRGB として扱います。
 - **ロスレスで progressive を有効にするとファイルが大きい**: `--lossless -p` は Squeeze 変換によるプログレッシブ保存のため、非プログレッシブのロスレスよりファイルサイズが大きくなります。サイズ優先なら `-p` を付けないでください。
 - **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。PNG の圧縮 iTXt、Extended XMP、16 MiB 超の XMP は警告してスキップします。BMP / GIF 入力には XMP がありません。また `--no-xmp` や `keep_xmp=false` が指定されていないか確認してください。
+- **Windows 11 の「フォト」で 8bit 超 JXL の色が淡い／暗い**: Microsoft の WIC JPEG XL コーデックが 10/12/16bit の SDR JXL をすべて half float にデコードする既知の問題です（Firefox など libjxl 系ビューアでは正常）。非可逆は既定の 8bit 出力にすれば正しく表示されます。`--lossy-bits 10|12|16` や `--lossless` の 8bit 超 JXL はフォトでは正しく表示できないため、libjxl 系ビューアで閲覧してください。
 - **Windows の「フォト」で表示できない**: JPEG XL 非対応のビューアです。JPEG XL 対応のビューアや拡張機能を使用してください。

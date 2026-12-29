@@ -150,6 +150,14 @@ bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
   }
 
   const bool lossless = IsLossless(opt);
+  const int source_bits = img.is_16bit ? 16 : 8;
+  // Lossy output defaults to 8-bit even for 16-bit input, so Windows 11
+  // Photos/Explorer (whose WIC JPEG XL codec decodes any above-8-bit SDR JXL
+  // as half-float) display it correctly. The encoder still receives the
+  // original 16-bit pixels, and lossless output always keeps the source bit
+  // depth. 8-bit input is always encoded as 8-bit output.
+  const int output_bits =
+      lossless ? source_bits : (img.is_16bit ? opt.lossy_bits : 8);
 
   RunnerHandle runner;
   std::unique_ptr<JxlEncoder, EncoderDeleter> enc(JxlEncoderCreate(nullptr));
@@ -248,7 +256,7 @@ bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
   JxlEncoderInitBasicInfo(&info);
   info.xsize = img.width;
   info.ysize = img.height;
-  info.bits_per_sample = img.is_16bit ? 16 : 8;
+  info.bits_per_sample = (uint32_t)output_bits;
   info.exponent_bits_per_sample = 0;
   info.num_color_channels = (uint32_t)img.channels;
   info.num_extra_channels = 0;
@@ -300,6 +308,8 @@ bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
 
   JxlPixelFormat pf = {};
   pf.num_channels = (uint32_t)img.channels;
+  // Input samples are always passed at the source precision, even when the
+  // JXL output itself is 8-bit.
   pf.data_type = img.is_16bit ? JXL_TYPE_UINT16 : JXL_TYPE_UINT8;
   pf.endianness = JXL_NATIVE_ENDIAN;
   pf.align = 0;
@@ -309,7 +319,24 @@ bool EncodeJxl(const DecodedImage& img, const EncodeOptions& opt,
     return false;
   }
   JxlEncoderCloseInput(enc.get());
-  return ProcessOutput(enc.get(), out, err);
+  if (!ProcessOutput(enc.get(), out, err)) return false;
+  if (output_bits > 8 && warnings) {
+    if (lossless) {
+      warnings->push_back(
+          "16-bit lossless JXL may be displayed with wrong colors by the "
+          "Windows 11 Photos/Explorer WIC decoder; use a viewer that uses "
+          "libjxl directly");
+    } else {
+      char buf[256];
+      snprintf(buf, sizeof(buf),
+               "%d-bit lossy JXL may be displayed with wrong colors by the "
+               "Windows 11 Photos/Explorer WIC decoder; set lossy_bits=8 "
+               "(default) or use a viewer that uses libjxl directly",
+               output_bits);
+      warnings->push_back(buf);
+    }
+  }
+  return true;
 }
 
 bool EncodeJxlFromJpeg(const std::vector<uint8_t>& jpeg,

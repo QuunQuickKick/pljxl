@@ -12,6 +12,7 @@ Google の [libjxl](https://github.com/libjxl/libjxl)（JPEG XL リファレン�
 
 - PhotoLab 9 の中間ファイル（`元名_DxO.tif`、`元名_openWith.tif`）を自動処理し、`元名_jxl.jxl` を生成して中間 TIFF を削除
 - 16bit TIFF / PNG を 16bit のまま libjxl に渡す（8bit に丸めない）
+- 非可逆（既定）の JXL 出力は 8bit。Windows 11 のフォト／エクスプローラの WIC デコーダが 8bit 超の JXL を誤表示する問題を回避する（`--lossy-bits 10|12|16` で 10/12/16bit の非可逆出力も選択可能、16bit 入力のみ）
 - ロスレス（`--lossless` / `lossless=true`）は modular モードで 16bit を完全可逆保存。ICC もバイト単位で保持
 - 既定は損失あり `distance=1.0`（視覚的にロスレス）。`quality`（1〜100、100 はロスレス）や `distance` で調整可能
 - JPEG 入力は `JxlEncoderAddJPEGFrame` による**可逆トランスコード**（元の JPEG を完全再構成可能、既定 `jpeg_transcode=auto`。EXIF・ICC・XMP をすべて保持する設定のときのみ実行）
@@ -45,6 +46,9 @@ GitHub の Releases から **`pljxl-<version>-windows-x64.zip`** をダウンロ
 
 # 完全可逆（16bit 保持、modular）
 .\dist\pljxl.exe --lossless photo.tif
+
+# 16bit 入力から 10/12/16bit の非可逆 JXL を出力（libjxl 系ビューア向け）
+.\dist\pljxl.exe --lossy-bits 16 photo.tif
 
 # 出力先と接尾辞を指定、quality 92、effort 8、progressive
 .\dist\pljxl.exe -o D:\Export --suffix "" -q 92 -e 8 -p photo.tif
