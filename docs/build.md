@@ -93,12 +93,15 @@ pljxl\
 ├─ tools\
 │  ├─ check-version.ps1         VERSION・README・docs の整合チェック
 │  └─ release.ps1               バージョン更新・テスト・コミット・タグ作成
+├─ common\                      共有コア（固定コミットを取り込み）
+│  ├─ pltools-common\           https://github.com/QuunQuickKick/plcommon のスナップショット
+│  └─ pltools-common.pin.json   出所コミットと全ファイルの SHA-256
 ├─ libjxl\                      libjxl/libjxl（git サブモジュール、v0.13.0）
 ├─ pljxl\                       pljxl のソース
 │  ├─ CMakeLists.txt
 │  ├─ pljxl.ini
 │  ├─ trim_paths.cmake          ビルド時の絶対パス除去
-│  └─ src\ (main.cc, win_decode.cc, exif.cc, encode.cc, common.cc ...)
+│  └─ src\ (main.cc, win_decode.cc, encode.cc ...)
 ├─ tests\
 │  ├─ make_testdata.py          合成テスト画像の生成
 │  ├─ run_tests.py              エンドツーエンドテスト
