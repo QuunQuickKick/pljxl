@@ -62,7 +62,7 @@
 ## 制限事項・補足
 
 - 保持するメタデータは **ICC プロファイル・EXIF・XMP** です。IPTC は検出時に `note:` を出してスキップします（JPEG 可逆トランスコード時は libjxl が保持するものを除く）。JUMBF / JPEG コメント / PNG テキストチャンクはコピーしません。
-- XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は iTXt / tEXt / zTXt の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮）、JPEG は標準 APP1 XMP のみです。壊れた PNG の圧縮 iTXt や JPEG の Extended XMP は警告を出してスキップします。BMP / GIF 入力には EXIF / XMP はありません（ICC は WIC が返す場合のみ保持）。
+- XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は iTXt / tEXt / zTXt の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮）、JPEG は標準 APP1 XMP のみです。壊れた PNG の圧縮テキスト（iTXt / zTXt）や JPEG の Extended XMP は警告を出してスキップします。BMP / GIF 入力には EXIF / XMP はありません（ICC は WIC が返す場合のみ保持）。
 - 色変換は行いません。出力の色は PhotoLab のエクスポート設定（埋め込まれる ICC）に依存します。
   - ロスレス（modular）: ICC をバイト単位で保持します。
   - 損失あり（VarDCT/XYB）: libjxl の仕様により、色プロファイルは内部表現で保持され、デコーダが返す ICC プロファイルは元のバイト列と同一にはなりません（色空間の意味は保持されます）。
@@ -76,7 +76,7 @@
 - JPEG 可逆トランスコードは `JxlEncoderAddJPEGFrame` を使用します。CMYK JPEG や一部の特殊な JPEG はトランスコードできないことがあります。トランスコード時は EXIF・XMP・ICC を保持する必要があるため、`--no-exif` / `--no-icc` / `--no-xmp` のいずれかがあると `auto` は画素エンコードへフォールバックし、`on` はエラーになります。
 - JPEG 可逆トランスコード時は、`distance` / `quality` / `lossless` / `progressive` は画素データに影響しません（`effort` はトランスコードの圧縮努力に影響します）。
 - メタデータの警告（`note:`）はコンソールと `%LOCALAPPDATA%\pljxl\pljxl.log` に記録されます。
-- PNG の圧縮 iTXt XMP は zlib で展開して保持します。展開結果が 16 MiB を超える場合や壊れている場合は警告してスキップします。
+- PNG の圧縮テキスト XMP（iTXt / zTXt）は zlib で展開して保持します。展開結果が 16 MiB を超える場合や壊れている場合は警告してスキップします。
 - アルファチャンネル付きの PNG/TIFF は、アルファを合成せずに破棄して RGB としてエンコードします（alpha は extra channel として保持しません）。
 - 動画・アニメーション・複数フレームには対応しません（先頭フレームのみ）。
 - 260 文字を超える長いパスは未対応です（Windows の `longPathAware` 未対応）。

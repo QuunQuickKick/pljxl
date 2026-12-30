@@ -182,6 +182,6 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **中間の `_DxO.tif` を残したい**: `delete_temp=false` にしてください。
 - **ICC プロファイルが出力に入らない**: PhotoLab のエクスポート設定でカラープロファイルを埋め込むようにしてください（ログの `ICC no` は ICC が入っていないことを示します）。グレースケール画像に RGB 用 ICC が付いている場合は libjxl の制約により埋め込めず、グレーの sRGB として扱います。
 - **ロスレスで progressive を有効にするとファイルが大きい**: `--lossless -p` は Squeeze 変換によるプログレッシブ保存のため、非プログレッシブのロスレスよりファイルサイズが大きくなります。サイズ優先なら `-p` を付けないでください。
-- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。Extended XMP、16 MiB 超の XMP、壊れた圧縮 iTXt は警告してスキップします。BMP / GIF 入力には XMP がありません。また `--no-xmp` や `keep_xmp=false` が指定されていないか確認してください。
+- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。Extended XMP、16 MiB 超の XMP、壊れた圧縮テキスト（iTXt / zTXt）は警告してスキップします。BMP / GIF 入力には XMP がありません。また `--no-xmp` や `keep_xmp=false` が指定されていないか確認してください。
 - **Windows 11 の「フォト」で 8bit 超 JXL の色が淡い／暗い**: Microsoft の WIC JPEG XL コーデックが 10/12/16bit の SDR JXL をすべて half float にデコードする既知の問題です（Firefox など libjxl 系ビューアでは正常）。非可逆は既定の 8bit 出力にすれば正しく表示されます。`--lossy-bits 10|12|16` や `--lossless` の 8bit 超 JXL はフォトでは正しく表示できないため、libjxl 系ビューアで閲覧してください。
 - **Windows の「フォト」で表示できない**: JPEG XL 非対応のビューアです。JPEG XL 対応のビューアや拡張機能を使用してください。
