@@ -1003,7 +1003,10 @@ def main():
     check(rc == 0 and os.path.exists(p_big),
           f"oversized PNG eXIf: exit {rc} {err}")
     if os.path.exists(p_big):
-        check(probe_meta(p_big)["exif"] == b"", "oversized eXIf should be skipped")
+        # JPEG XL can carry EXIF larger than one JPEG APP1 segment.
+        big_exif = probe_meta(p_big)["exif"]
+        check(big_exif[4:] == b"II*\x00" + b"\x00" * 70000,
+              f"eXIf >64KB should be preserved in JXL ({len(big_exif)} bytes)")
 
     broken = os.path.join(WORK, "broken_exif.tif")
     tif = bytearray(read_bytes(os.path.join(DATA, "photo_srgb_16.tif")))
