@@ -13,7 +13,7 @@
   - 損失ありモード（既定 `distance=1.0`）は libjxl の XYB（VarDCT）で視覚的にロスレスな圧縮を行います。
   - ICC プロファイルは色変換せずそのまま扱います（sRGB / Adobe RGB / Display P3 / ProPhoto など何でも可）。
   - EXIF（カメラ・レンズ・露出・撮影日時・著作権・GPS など）を保持します。
-  - XMP（TIFF タグ 700 / PNG の非圧縮 iTXt / JPEG の標準 APP1 XMP）を `xml ` ボックスとして保持します。
+  - XMP（TIFF タグ 700 / PNG の iTXt（非圧縮・zlib 圧縮）/ JPEG の標準 APP1 XMP）を `xml ` ボックスとして保持します。
   - PhotoLab が渡す `"パス"` 形式の引数（スペースや日本語を含むパス、複数ファイル）に対応します。
 
 ## DxO PhotoLab 9 での設定手順
@@ -62,7 +62,7 @@
 | 入力形式 | ICC | EXIF | XMP |
 |---|---|---|---|
 | **TIFF**（8/16bit、先頭フレーム） | WIC のカラープロファイル（空なら WIC 経由でタグ 34675） | クラシック TIFF の IFD を直接解析して APP1 を構築（IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop、MakerNote を保持。画像構造タグと IFD1 サムネイルは除く。BigTIFF・解析失敗時は WIC 再構築。16 MiB 超は MakerNote などから省略して `note:`） | タグ 700（WIC、取れなければクラシック TIFF の IFD0 を直接解析。リトル／ビッグ両対応） |
-| **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | 非圧縮 iTXt の `XML:com.adobe.xmp` のみ。圧縮 iTXt は警告してスキップ |
+| **PNG**（8/16bit） | WIC（空なら WIC 経由で iCCP） | `eXIf` チャンク（65,533 バイトまで） | `iTXt` の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮。壊れた圧縮や展開後の上限超過は警告してスキップ） |
 | **JPEG** | WIC（APP2） | APP1 `Exif\0\0`（最初の 1 つ） | APP1 標準 XMP（最初の 1 つ）。Extended XMP は警告を出して無視 |
 | **BMP** | WIC が返す場合のみ（V5 埋め込みプロファイル） | なし | なし |
 | **GIF** | WIC が返す場合のみ（通常なし） | なし | なし（XMP DataXMP 拡張は非対応） |
@@ -182,6 +182,6 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 - **中間の `_DxO.tif` を残したい**: `delete_temp=false` にしてください。
 - **ICC プロファイルが出力に入らない**: PhotoLab のエクスポート設定でカラープロファイルを埋め込むようにしてください（ログの `ICC no` は ICC が入っていないことを示します）。グレースケール画像に RGB 用 ICC が付いている場合は libjxl の制約により埋め込めず、グレーの sRGB として扱います。
 - **ロスレスで progressive を有効にするとファイルが大きい**: `--lossless -p` は Squeeze 変換によるプログレッシブ保存のため、非プログレッシブのロスレスよりファイルサイズが大きくなります。サイズ優先なら `-p` を付けないでください。
-- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。PNG の圧縮 iTXt、Extended XMP、16 MiB 超の XMP は警告してスキップします。BMP / GIF 入力には XMP がありません。また `--no-xmp` や `keep_xmp=false` が指定されていないか確認してください。
+- **XMP が出力に含まれない**: ログに `note:` が出ていないか確認してください。Extended XMP、16 MiB 超の XMP、壊れた圧縮 iTXt は警告してスキップします。BMP / GIF 入力には XMP がありません。また `--no-xmp` や `keep_xmp=false` が指定されていないか確認してください。
 - **Windows 11 の「フォト」で 8bit 超 JXL の色が淡い／暗い**: Microsoft の WIC JPEG XL コーデックが 10/12/16bit の SDR JXL をすべて half float にデコードする既知の問題です（Firefox など libjxl 系ビューアでは正常）。非可逆は既定の 8bit 出力にすれば正しく表示されます。`--lossy-bits 10|12|16` や `--lossless` の 8bit 超 JXL はフォトでは正しく表示できないため、libjxl 系ビューアで閲覧してください。
 - **Windows の「フォト」で表示できない**: JPEG XL 非対応のビューアです。JPEG XL 対応のビューアや拡張機能を使用してください。

@@ -1113,7 +1113,7 @@ def main():
         check(arr.shape == (48, 64, 3) and arr.dtype == np.uint8,
               "XMP-only output decode")
 
-    # (b) PNG with compressed iTXt XMP: warning, XMP skipped
+    # (b) PNG with compressed iTXt XMP: inflated and preserved in xml box
     comp_png = os.path.join(xmpdir, "xmp_compressed.png")
     Image.fromarray(np.zeros((48, 64, 3), np.uint8), "RGB").save(comp_png)
     make_testdata.inject_png_itxt(comp_png, "XML:com.adobe.xmp", XMP,
@@ -1121,12 +1121,12 @@ def main():
     rc, out, err = run(["-o", xmpdir, "--suffix", "_comp", comp_png])
     p = os.path.join(xmpdir, "xmp_compressed_comp.jxl")
     check(rc == 0 and os.path.exists(p), f"compressed PNG XMP: rc={rc} {err}")
-    check("compressed PNG iTXt XMP is not supported" in out,
-          f"compressed XMP warning missing: {out!r}")
     if os.path.exists(p):
         m = probe_meta(p)
-        check(m["xmp"] == b"", "compressed PNG XMP should be skipped")
-        check("XMP no" in out, f"compressed XMP log should be XMP no: {out!r}")
+        check(m["xmp"] == XMP,
+              "compressed PNG XMP should be inflated and preserved")
+        check("XMP yes" in out, f"compressed XMP log should be XMP yes: {out!r}")
+        check("corrupted" not in out, f"valid compressed XMP warned: {out!r}")
         check(imagecodecs.jpegxl_decode(read_bytes(p)).shape == (48, 64, 3),
               "compressed XMP output decode")
 

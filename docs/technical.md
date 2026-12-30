@@ -22,7 +22,7 @@
    - 16bit 入力は 16bit のまま保持する。
    - **ICC**: `GetColorContexts` から取得（PNG の iCCP、TIFF のタグ 34675 へのフォールバックあり）。サイズ上限と `acsp` シグネチャを検証。
    - **EXIF**: JPEG は APP1 の `Exif\0\0` セグメント、PNG は `eXIf` チャンクを取得。TIFF はクラシック TIFF の IFD を直接解析し（`tiff_exif.cc`）、IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持した EXIF APP1 を構築する。画像構造タグと IFD1 サムネイルはコピーしない。BigTIFF や解析失敗時は WIC のメタデータリーダーから再構築し `note:` を出す。16 MiB を超える場合は MakerNote → UserComment などの順で省略して `note:` を出す。
-   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得（Extended XMP セグメントは検出時に警告、ペイロードは保持しない）。PNG は `iTXt` の `XML:com.adobe.xmp`（非圧縮のみ、圧縮は警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
+   - **XMP**（`exif.cc`）: JPEG は APP1 標準 XMP（`http://ns.adobe.com/xap/1.0/\0`）を 1 パスで EXIF と同時に取得（Extended XMP セグメントは検出時に警告、ペイロードは保持しない）。PNG は `iTXt` の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮の両方。壊れた圧縮データは警告スキップ）。TIFF は WIC の `/ifd/{ushort=700}`（PROPVARIANT の型ゆれを吸収）→ 取得できなければクラシック TIFF の IFD0 タグ 700 を直接解析（リトル／ビッグ両対応、型 1/2/7。IFD0 とタグ値だけをシーク読み出しするためファイルサイズに依存しない）。上限 16 MiB、超過は警告スキップ。BMP / GIF は EXIF / XMP を取得しない。
    - メタデータは `WICDecodeMetadataCacheOnDemand` で読み、壊れた EXIF / XMP があっても画素のデコードは成功させる。メタデータの警告は `warnings` として `main.cc` に返し、`note: <file>: ...` として出力・ログ記録する。
 4. **出力名の決定**
    - `temp_suffixes`（既定 `_DxO` / `_openWith`、ini で変更可）に一致する接尾辞を除去し、`元名 + suffix（既定 _jxl） + .jxl` を生成。`元名.ARW_DxO` のように元の拡張子が残る場合も除去。
@@ -103,5 +103,5 @@
 
 - `libjxl\` は `libjxl/libjxl` を `v0.13.0`（`5a7da83447212fe4900fc29ce97430b881caa67e`）で固定した git サブモジュール。ソースはリポジトリに含めず、`build.ps1` が必要なサブモジュール（`third_party/highway`、`third_party/brotli`、`third_party/skcms`）だけを `--depth 1` で取得する。
 - ビルド時は `pljxl\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で libjxl と pljxl の全 CMake 構成に注入し、MSVC の `/d1trimfile:<リポジトリルート>` を適用する。これにより `__FILE__` にビルド環境の絶対パスが残らない。
-- `tests\make_testdata.py` は合成画像・合成 ICC・合成 EXIF（GPS 含む）・合成 XMP を生成し、外部の著作物に依存しない。JPEG には SOI 直後に APP1 XMP を挿入し、PNG には非圧縮 iTXt（`XML:com.adobe.xmp`）を挿入、TIFF には extratag 700 を付与する。BMP / GIF の小画像も生成する。
+- `tests\make_testdata.py` は合成画像・合成 ICC・合成 EXIF（GPS 含む）・合成 XMP を生成し、外部の著作物に依存しない。JPEG には SOI 直後に APP1 XMP を挿入し、PNG には iTXt（`XML:com.adobe.xmp`）を挿入、TIFF には extratag 700 を付与する。BMP / GIF の小画像も生成する。
 - `tests\jxl_probe.c` は libjxl の公開デコーダ API（`JxlDecoderGetColorAsICCProfile(..., JXL_COLOR_PROFILE_TARGET_ORIGINAL, ...)`、ボックス API、`JxlDecoderSetKeepOrientation`）で `.jxl` を検査するテスト専用ツール。`Exif` と `xml ` の両ボックスを取得し、`--icc` / `--exif` / `--xmp` で内容をファイルへ書き出せる。
