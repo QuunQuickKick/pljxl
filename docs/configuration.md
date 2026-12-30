@@ -61,7 +61,7 @@
 
 ## 制限事項・補足
 
-- 保持するメタデータは **ICC プロファイル・EXIF・XMP** です。IPTC / JUMBF / JPEG コメント / PNG テキストチャンクはコピーしません（JPEG 可逆トランスコード時は libjxl が保持するものを除く）。
+- 保持するメタデータは **ICC プロファイル・EXIF・XMP** です。IPTC は検出時に `note:` を出してスキップします（JPEG 可逆トランスコード時は libjxl が保持するものを除く）。JUMBF / JPEG コメント / PNG テキストチャンクはコピーしません。
 - XMP の取得は、TIFF はタグ 700（WIC で取れなければクラシック TIFF の IFD0 を直接解析）、PNG は iTXt の `XML:com.adobe.xmp`（非圧縮・zlib 圧縮）、JPEG は標準 APP1 XMP のみです。壊れた PNG の圧縮 iTXt や JPEG の Extended XMP は警告を出してスキップします。BMP / GIF 入力には EXIF / XMP はありません（ICC は WIC が返す場合のみ保持）。
 - 色変換は行いません。出力の色は PhotoLab のエクスポート設定（埋め込まれる ICC）に依存します。
   - ロスレス（modular）: ICC をバイト単位で保持します。
