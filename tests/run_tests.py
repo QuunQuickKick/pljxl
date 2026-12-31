@@ -990,7 +990,7 @@ def main():
     check(rc == 0 and "--lossless" in out and "pljxl.exe" in out and
           "--no-progress" in out and "--lossy-bits" in out, "--help output")
     rc, out, err = run(["--version"])
-    check(rc == 0 and "pljxl" in out and "libjxl 0.13.0" in out, f"--version output: {out!r}")
+    check(rc == 0 and "pljxl" in out and "libjxl 0.14.0" in out, f"--version output: {out!r}")
     rc, out, err = run([])
     check(rc == 2 and "no input files" in out, f"no input: rc={rc} out={out[:80]!r}")
     rc, out, err = run(["--config", os.path.join(WORK, "missing.ini"), src])

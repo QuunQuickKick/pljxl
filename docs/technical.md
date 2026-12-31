@@ -85,7 +85,7 @@
 
 | コンポーネント | ライセンス | `pljxl.exe` | `jxlprobe.exe`（テスト専用） |
 |---|---|---|---|
-| libjxl（v0.13.0 固定） | BSD-3-Clause ＋ PATENTS | ✓ | ✓ |
+| libjxl（固定コミット 191cf7e1、v0.13.0 以降の修正を含む） | BSD-3-Clause ＋ PATENTS | ✓ | ✓ |
 | Highway | Apache-2.0 または BSD-3-Clause | ✓ | ✓ |
 | Brotli | MIT | ✓（enc / dec / common） | ✓（enc / dec / common） |
 | skcms | BSD-3-Clause | ✓（jxl_cms に内包） | ✓（jxl_cms に内包） |
@@ -102,7 +102,7 @@
 
 ## libjxl サブモジュールとパス除去
 
-- `libjxl\` は `libjxl/libjxl` を `v0.13.0`（`5a7da83447212fe4900fc29ce97430b881caa67e`）で固定した git サブモジュール。ソースはリポジトリに含めず、`build.ps1` が必要なサブモジュール（`third_party/highway`、`third_party/brotli`、`third_party/skcms`）だけを `--depth 1` で取得する。
+- `libjxl\` は `libjxl/libjxl` を `191cf7e134add38459a460624ddb5fe7a16a176c`（v0.13.0 以降の main 修正を含む、2026-12-16）で固定した git サブモジュール。ソースはリポジトリに含めず、`build.ps1` が必要なサブモジュール（`third_party/highway`、`third_party/brotli`、`third_party/skcms`）だけを `--depth 1` で取得する。
 - ビルド時は `pljxl\trim_paths.cmake` を `CMAKE_PROJECT_INCLUDE` で libjxl と pljxl の全 CMake 構成に注入し、MSVC の `/d1trimfile:<リポジトリルート>` を適用する。これにより `__FILE__` にビルド環境の絶対パスが残らない。
 - `tests\make_testdata.py` は合成画像・合成 ICC・合成 EXIF（GPS 含む）・合成 XMP を生成し、外部の著作物に依存しない。JPEG には SOI 直後に APP1 XMP を挿入し、PNG には iTXt（`XML:com.adobe.xmp`）を挿入、TIFF には extratag 700 を付与する。BMP / GIF の小画像も生成する。
 - `tests\jxl_probe.c` は libjxl の公開デコーダ API（`JxlDecoderGetColorAsICCProfile(..., JXL_COLOR_PROFILE_TARGET_ORIGINAL, ...)`、ボックス API、`JxlDecoderSetKeepOrientation`）で `.jxl` を検査するテスト専用ツール。`Exif` と `xml ` の両ボックスを取得し、`--icc` / `--exif` / `--xmp` で内容をファイルへ書き出せる。

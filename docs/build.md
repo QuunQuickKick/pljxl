@@ -49,7 +49,7 @@ python -m venv .venv
 4. `pljxl\` の `pljxl.exe` とテスト用の `jxlprobe.exe` を `build\pljxl` でビルド（libjxl の静的ライブラリ、Highway、Brotli、WIC をリンク）。`pljxl\CMakeLists.txt` は `VERSION` を直接読み込むため、CMake のキャッシュや環境変数に古いバージョンが残ることはない。
    - `jxlprobe.exe` はテスト専用の補助ツール（出力 `.jxl` の元 ICC / Exif ボックス / 基本情報を libjxl デコーダ API で検査する）。配布物には含めない。
 5. 配布用フォルダ `dist\` を作成する。
-   - `pljxl.exe`・`pljxl.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jxl-LICENSE` / `jxl-PATENTS` / `LICENSE.highway` / `LICENSE.brotli` / `LICENSE.skcms` の 5 ファイル）
+   - `pljxl.exe`・`pljxl.ini`・`README.md`・`docs\`・`LICENSE`・`THIRD_PARTY_NOTICES.md`・`licenses\`（`jxl-LICENSE` / `jxl-PATENTS` / `LICENSE.highway` / `LICENSE.brotli` / `LICENSE.skcms` / `LICENSE.pltools-common` の 6 ファイル）
    - `build\jxl-version.txt`（`<libjxl-version>-<short-commit>` 形式、CI の zip 名用）をサブモジュールの上流コミットと `libjxl\lib\CMakeLists.txt` のバージョンから生成する。
    - パッケージ後に `dist\pljxl.exe --version` を実行し、出力が `pljxl <VERSION> ` で始まることを検証する（不一致ならビルド失敗）。
 
@@ -82,7 +82,7 @@ python -m venv .venv
 ```
 pljxl\
 ├─ .gitignore
-├─ .gitmodules                  libjxl（git サブモジュール、v0.13.0 固定）
+├─ .gitmodules                  libjxl（git サブモジュール、固定コミット 191cf7e1）
 ├─ .github\workflows\build.yml  GitHub Actions（ビルド・テスト・タグリリース）
 ├─ VERSION                      バージョンの単一情報源（SemVer 1 行）
 ├─ LICENSE                      本プロジェクトのライセンス（BSD-3-Clause）
@@ -96,7 +96,7 @@ pljxl\
 ├─ common\                      共有コア（固定コミットを取り込み）
 │  ├─ pltools-common\           https://github.com/QuunQuickKick/plcommon のスナップショット
 │  └─ pltools-common.pin.json   出所コミットと全ファイルの SHA-256
-├─ libjxl\                      libjxl/libjxl（git サブモジュール、v0.13.0）
+├─ libjxl\                      libjxl/libjxl（git サブモジュール、固定コミット 191cf7e1）
 ├─ pljxl\                       pljxl のソース
 │  ├─ CMakeLists.txt
 │  ├─ pljxl.ini
@@ -154,7 +154,7 @@ pljxl\
 
 - タグを push すると GitHub Actions がビルド・テスト・zip 作成を行い、Releases に `v<version>` と `pljxl-<version>-windows-x64.zip` が作成されます。タグに `-` が含まれる場合（例: `v0.3.0-beta.1`）は Pre-release になります。
 - 未公開のリポジトリ（`origin` なし）では `-Push` はエラーになります。公開指示があるまでは `-Push` を付けずにローカルで版を更新し、公開時に push します。
-- zip の中身: `pljxl.exe` / `pljxl.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 5 ファイル。
+- zip の中身: `pljxl.exe` / `pljxl.ini` / `README.md` / `docs\` / `LICENSE` / `THIRD_PARTY_NOTICES.md` / `licenses\` 6 ファイル。
 - タグ名と `VERSION` が一致しない場合、CI のビルドジョブが失敗しリリースされません。
 
 バージョン整合チェック（`tools\check-version.ps1`）:
@@ -183,4 +183,4 @@ SemVer の `0.y.z`（初期開発）で運用します。
 - バージョンの更新は `tools\release.ps1` のみで行い、`VERSION`・`README.md`・`docs\build.md` の 3 箇所が自動で更新されます。手動で複数箇所を書き換えないでください。
 - 過去のバージョンには遡ってタグを作成しません（タグは今後のバージョン更新時から付与）。
 - 現在のバージョンは `VERSION` ファイル、`--version` の出力、ログのヘッダで確認できます。
-- リンクする libjxl のバージョンは `--version` とログのヘッダ（`libjxl 0.13.0 (git 5a7da83)`）で確認できます。
+- リンクする libjxl のバージョンは `--version` とログのヘッダ（`libjxl 0.14.0 git 191cf7e`）で確認できます。

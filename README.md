@@ -87,11 +87,12 @@ python -m venv .venv
 ```
 
 - 必要なもの: Windows 10/11 x64、Visual Studio 2022 Build Tools（C++ x64、CMake、Ninja）、Git、PowerShell 5.1+、テスト用に Python 3
-- `libjxl` はサブモジュールとして v0.13.0（commit 固定）で参照し、`build.ps1` が必要なサブモジュール（highway / brotli / skcms）だけ取得します（リポジトリにソースは含めません）
+- `libjxl` はサブモジュールとして commit 固定で参照します（現在は v0.13.0 以降の修正を含む main の `191cf7e1`、2026-12-16。`--version` 上の libjxl バージョンは 0.14.0）。`build.ps1` が必要なサブモジュール（highway / brotli / skcms）だけ取得します（リポジトリにソースは含めません）
 - クリーンビルドは `-Clean`、テスト省略は `-SkipTests`。バージョンは `VERSION` ファイルで管理し、更新は `tools\release.ps1` で行います（[docs/build.md](docs/build.md) 参照）
 - 詳細は [docs/build.md](docs/build.md) を参照してください
 
 ## ライセンス
 
 - 本プロジェクトのコードは **BSD-3-Clause**（Copyright (c) 2026 QQK）です。[LICENSE](LICENSE) を参照してください。
+- 共通コア（`common\pltools-common\`、[plcommon](https://github.com/QuunQuickKick/plcommon) の固定コミット取り込み）は BSD-3-Clause（Copyright (c) 2026 QQK）です。ライセンス全文は `dist\licenses\LICENSE.pltools-common` に同梱しています。
 - libjxl は BSD-3-Clause（Copyright (c) the JPEG XL Project Authors、`PATENTS` の追加特許許諾を含む）です。その他の依存ライブラリ（Highway、Brotli、skcms）のライセンスと著作権表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) および `dist\licenses\` を参照してください。

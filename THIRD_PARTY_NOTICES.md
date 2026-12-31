@@ -9,7 +9,7 @@ present in the corresponding source directories / submodules.
 
 | Component | Revision | License | Copyright / project |
 |---|---|---|---|
-| **libjxl** (JPEG XL reference implementation) | `5a7da834` (v0.13.0, 2026-11-11) | BSD-3-Clause (+ `PATENTS` additional patent grant) | Copyright (c) the JPEG XL Project Authors — https://github.com/libjxl/libjxl |
+| **libjxl** (JPEG XL reference implementation) | `191cf7e1` (v0.13.0 + post-release fixes, 2026-12-16; reports 0.14.0) | BSD-3-Clause (+ `PATENTS` additional patent grant) | Copyright (c) the JPEG XL Project Authors — https://github.com/libjxl/libjxl |
 | **Highway** | `457c8917` | Apache-2.0 OR BSD-3-Clause (one contrib file under CC0-1.0) | Copyright (c) the Highway Authors / Google LLC — https://github.com/google/highway |
 | **Brotli** | `db24a98a` | MIT | Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors — https://github.com/google/brotli |
 | **skcms** | `96d9171c` | BSD-3-Clause | Copyright (c) 2018 Google Inc. — https://github.com/google/skcms |
@@ -59,14 +59,16 @@ distributed) links the same libjxl static libraries as `pljxl.exe`.
 - `LICENSE.highway` — Apache-2.0, BSD-3-Clause and CC0-1.0 texts for Highway
 - `LICENSE.brotli` — MIT license of Brotli
 - `LICENSE.skcms` — BSD-3-Clause license of skcms
+- `LICENSE.pltools-common` — BSD-3-Clause license of the vendored pltools common core
 
 The zip also includes `LICENSE` and this `THIRD_PARTY_NOTICES.md`.
 
 ## Notes
 
 - The libjxl source tree is used unmodified as a git submodule pinned to
-  v0.13.0 (`5a7da83447212fe4900fc29ce97430b881caa67e`). Its `LICENSE` and
-  `PATENTS` files are kept in the submodule.
+  `191cf7e134add38459a460624ddb5fe7a16a176c` (v0.13.0 plus post-release fixes
+  from main; upstream reports 0.14.0). Its `LICENSE` and `PATENTS` files are
+  kept in the submodule.
 - The pljxl-specific code in this repository is licensed under the
   BSD-3-Clause license, Copyright (c) 2026 QQK; see `LICENSE`. Generic helpers
   come from the separate **pltools common core** project
