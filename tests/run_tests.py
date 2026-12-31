@@ -197,7 +197,7 @@ def main():
         width, height = (300, 200) if pixel_only else (1800, 1200)
         # Default tuning should be reported in the header.
         if name == "photo_srgb_16.tif":
-            for needle in ("distance 1.000", "effort 7", "progressive off",
+            for needle in ("distance 1.000", "effort 5", "progressive off",
                            "threads auto", "exif on", "icc on", "xmp on",
                            "jpeg_transcode auto"):
                 check(needle in out, f"header lacks {needle!r}: {out.splitlines()[0]!r}")

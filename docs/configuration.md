@@ -10,7 +10,7 @@
 | `quality` | （未設定） | 画質 1〜100。`JxlEncoderDistanceFromQuality()` で距離に変換。90 は距離 1.0 相当、100 はロスレス扱い。`lossless=true` でない場合、`distance` より優先。 |
 | `distance` | `1.0` | Butteraugli 距離 0〜25。小さいほど高画質。1.0 = 視覚的にロスレス。0 はロスレス扱い。 |
 | `lossy_bits` | `8` | 非可逆エンコード時の JXL 出力ビット深度（`8`、`10`、`12`、`16`）。`8` は 16bit 入力でも 8bit JXL を出力する（エンコーダには 16bit の画素をそのまま渡す）。Windows 11 のフォト／エクスプローラの WIC デコーダが 8bit 超の JXL を誤表示する問題を回避するための既定値。`10`/`12`/`16` は 16bit 入力のみ指定した深度の非可逆 JXL を出力する（8bit 入力は常に 8bit）。ロスレス時は無視され、入力のビット深度を保持する。 |
-| `effort` | `7` | エンコーダの努力レベル 1〜10（1=lightning … 7=squirrel … 10=glacier）。高いほど低速で、一般に同画質で小さくなる。 |
+| `effort` | `5` | エンコーダの努力レベル 1〜10（1=lightning … 7=squirrel … 10=glacier）。既定の 5 は速度と圧縮率のバランスを優先した値（libjxl 自体の既定は 7）。一般に高いほど低速になるが、高めの effort では同じ distance でも画質とファイルサイズが増える傾向がある。 |
 | `progressive` | `false` | プログレッシブ／レスポンシブデコードを有効化（`cjxl -p` 相当）。VarDCT ではプログレッシブ AC と DC を有効化。ロスレス（modular）では responsive/Squeeze を有効化し、ビット完全性は保ったまま段階的デコード可能になるが、ファイルサイズは大きくなる。 |
 | `threads` | `0` | ワーカースレッド数。`0` = 自動（libjxl の既定ワーカー数）。`1` で単一スレッド。上限 256。 |
 | `keep_exif` | `true` | 元画像の EXIF を JPEG XL の Exif ボックスとして埋め込む。TIFF はクラシック TIFF の IFD を直接解析し、IFD0 の未知タグ・Rating、ExifIFD / GPS / Interop の全タグ、MakerNote のバイト列を保持する（画像構造タグと IFD1 サムネイルは除く）。BigTIFF・解析失敗時は WIC 再構築にフォールバックして `note:` を出し、16 MiB 超過時は MakerNote など大きなタグから省略して `note:` を出す。EXIF の Orientation は codestream の orientation にも反映。 |
@@ -35,13 +35,13 @@
 
 ## おすすめ設定の目安
 
-- **画質優先（既定）**: `distance=1.0`, `effort=7`, `lossy_bits=8`（視覚的にロスレス、写真向け。Windows 11 のフォトでも正しく表示される）
+- **汎用（既定）**: `distance=1.0`, `effort=5`, `lossy_bits=8`（視覚的にロスレス、写真向け。Windows 11 のフォトでも正しく表示される）
 - **10/12/16bit の非可逆 JXL を libjxl 系ビューアで見たい**: `lossy_bits=10` / `12` / `16`（16bit 入力のみ。Windows 11 のフォトでは正しく表示されない）
 - **完全可逆で保存したい**: `lossless=true`（16bit 入力の階調をそのまま保持、ICC もバイト単位で保持。ファイルサイズは大きい。16bit 出力のため Windows 11 のフォトでは正しく表示されず、Firefox など libjxl 系ビューアで閲覧する）
 - **サイズを抑えたい**: `distance=2.0`〜`3.0`（用途に応じて）
 - **高画質・大きめ**: `distance=0.5`〜`0.8` または `quality=95`
-- **時間をかけて圧縮率を上げたい**: `effort=8`〜`9`
-- **速く処理したい / CPU を制限したい**: `effort=4`〜`6`、`threads=1`〜`4`
+- **さらに時間をかけて高画質を狙いたい**: `effort=7`〜`9`（時間とファイルサイズが増える傾向がある。同じサイズ帯で画質を上げたい場合は `distance` を下げる方が効率的）
+- **速く処理したい / CPU を制限したい**: `effort=4`〜`5`、`threads=1`〜`4`
 - **JPEG の再圧縮を避けたい**: `jpeg_transcode=auto`（既定）のまま JPEG を渡す
 
 ## 圧縮サイズの目安
@@ -51,7 +51,7 @@
 | 条件 | サイズ |
 |---|---:|
 | 入力 16bit TIFF（無圧縮） | 12.36 MB |
-| `pljxl` 既定（`distance=1.0`, `effort=7`, lossy） | 約 132 KB |
+| `pljxl` 既定（`distance=1.0`, `effort=5`, lossy） | 約 130 KB |
 | `distance=0.5` | 約 354 KB |
 | `distance=3.0` | 約 21 KB |
 | `--lossless`（16bit modular） | 約 3.03 MB |

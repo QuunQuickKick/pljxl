@@ -160,7 +160,7 @@ void PrintHelp(Output* out) {
       L"                         (10/12/16 apply to 16-bit input only). 8-bit is\r\n"
       L"                         compatible with the Windows 11 Photos/Explorer WIC\r\n"
       L"                         decoder, which misrenders above-8-bit JXL\r\n"
-      L"  -e, --effort N         Encoder effort 1..10, higher = slower/smaller (default 7)\r\n"
+      L"  -e, --effort N         Encoder effort 1..10, higher = slower/smaller (default 5)\r\n"
       L"  -p, --progressive      Enable progressive/responsive decoding\r\n"
       L"      --no-progressive   Disable progressive mode (default)\r\n"
       L"  -j, --threads N        Worker threads, 0 = auto (default 0)\r\n"
@@ -658,7 +658,7 @@ struct CliOverrides {
   bool has_lossy_bits = false;
   int lossy_bits = 8;
   bool has_effort = false;
-  int effort = 7;
+  int effort = 5;
   bool has_progressive = false;
   bool progressive = false;
   bool has_threads = false;

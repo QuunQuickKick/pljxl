@@ -120,7 +120,7 @@
 | `-q, --quality N` | 画質 1〜100（距離に変換。90 は距離 1.0 相当、100 はロスレス扱い） |
 | `--lossless` | 完全可逆（modular モード、16bit 保持、ロスレス時は ICC もバイト単位で保持）。`lossy_bits` は無視され、入力のビット深度を保持 |
 | `--lossy-bits N` | 非可逆時の出力ビット深度: `8`（既定）、`10`、`12`、`16`。`10`/`12`/`16` は 16bit 入力にのみ有効（8bit 入力は常に 8bit）。8bit 超出力は Windows 11 フォト／エクスプローラで誤表示されるため `note:` を出す。`8` でもエンコーダには 16bit 入力の画素をそのまま渡す |
-| `-e, --effort N` | エンコーダの努力レベル 1〜10（既定 7）。高いほど低速だが一般に小さいファイルになる |
+| `-e, --effort N` | エンコーダの努力レベル 1〜10（既定 5）。一般に高いほど低速になるが、高めの effort では画質とファイルサイズが増える傾向がある |
 | `-p, --progressive` / `--no-progressive` | プログレッシブ／レスポンシブデコードを有効化（既定オフ）。`cjxl -p` 相当（VarDCT ではプログレッシブ AC/DC、ロスレス modular では responsive/Squeeze を有効化） |
 | `-j, --threads N` | ワーカースレッド数。0 = 自動（既定）、1 = 単一スレッド |
 | `--no-exif` / `--no-icc` / `--no-xmp` | EXIF / ICC / XMP を埋め込まない |
@@ -160,7 +160,7 @@ temp_suffixes=_DxO, _openWith, _NewSuffix
 |---|---|---|
 | 出力形式 | JPEG（`.jpg`） | JPEG XL（`.jxl`） |
 | ライブラリ | jpegli | libjxl |
-| 既定画質 | `distance=1.0`（クロマ 444、プログレッシブ 2） | `distance=1.0`（effort 7） |
+| 既定画質 | `distance=1.0`（クロマ 444、プログレッシブ 2） | `distance=1.0`（effort 5） |
 | ロスレス | なし | `--lossless`（16bit 可逆、modular） |
 | クロマサブサンプリング | `--chroma` | なし（JXL に概念なし） |
 | プログレッシブ | `-p N`（0〜2） | `-p` / `--no-progressive`（真偽値） |

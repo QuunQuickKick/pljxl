@@ -35,7 +35,7 @@ struct EncodeOptions {
   bool use_quality = false;  // true: use `quality`, false: use `distance`
   int quality = 90;          // 1..100
   float distance = 1.0f;     // Butteraugli distance 0..25
-  int effort = 7;            // 1..10
+  int effort = 5;            // 1..10
   bool progressive = false;  // progressive / responsive decoding
   int threads = 0;           // 0 = auto, otherwise worker thread count
   // Bit depth of the JXL output for lossy encoding: 8, 10, 12, or 16.
