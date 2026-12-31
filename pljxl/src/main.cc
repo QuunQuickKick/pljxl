@@ -100,8 +100,10 @@ struct Config {
   bool quiet = false;
   bool verbose = false;
   // Number of input files processed concurrently. 0 = automatic, 1 = sequential.
-  int jobs = 1;
+  int jobs = 0;
 };
+
+constexpr size_t kMaxAutoJobs = 4;
 
 size_t ResolveJobCount(int configured, size_t input_count,
                        int configured_threads) {
@@ -113,8 +115,9 @@ size_t ResolveJobCount(int configured, size_t input_count,
     jobs = (size_t)configured;
   } else if (configured_threads > 0) {
     jobs = std::max<size_t>(1, cores / (size_t)configured_threads);
+    jobs = std::min(jobs, kMaxAutoJobs);
   } else {
-    jobs = cores;
+    jobs = std::min(cores, kMaxAutoJobs);
   }
   if (jobs > 256) jobs = 256;
   return std::min(jobs, input_count);
@@ -176,7 +179,7 @@ void PrintHelp(Output* out) {
       L"      --delete-temp      Delete intermediate inputs (temp_suffixes) after success (default)\r\n"
       L"      --keep-temp        Keep the PhotoLab intermediate input files\r\n"
       L"      --temp-suffix STR  Also treat files ending in STR as intermediate (repeatable)\r\n"
-      L"      --jobs N           Input files processed concurrently (0 = auto, default 1)\r\n"
+      L"      --jobs N           Input files processed concurrently (0 = auto, default 0)\r\n"
       L"\r\n"
       L"Other options:\r\n"
       L"      --config PATH      Use a specific ini file instead of pljxl.ini\r\n"

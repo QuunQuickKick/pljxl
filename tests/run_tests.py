@@ -919,7 +919,7 @@ def main():
     par_inputs = [os.path.join(DATA, "photo_srgb_8.tif"),
                   os.path.join(DATA, "photo_srgb_16.png"),
                   os.path.join(DATA, "photo_srgb.jpg")]
-    rc, _, err = run(["--threads", "1", "-o", par_seq, "--suffix", ""] + par_inputs)
+    rc, _, err = run(["--jobs", "1", "--threads", "1", "-o", par_seq, "--suffix", ""] + par_inputs)
     check(rc == 0, f"parallel baseline exit {rc} {err}")
     rc, out, err = run(["--jobs", "4", "--threads", "1", "-o", par,
                         "--suffix", ""] + par_inputs)
